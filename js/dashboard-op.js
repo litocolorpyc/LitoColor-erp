@@ -24,8 +24,8 @@ function categoriaDeCosto(m){
   if(/plancha/.test(t)) return 'Planchas';
   if(/argoll/.test(t)) return 'Argolla';
   if(/colb[oó]n|pegante/.test(t)) return 'Colbón y pegantes';
-  if(/polipropileno/.test(t)) return 'Polipropileno';
-  if(/\buv\b|barniz|encaratul|troquel|impresi[oó]n externa|tercer|maquila/.test(t)) return 'Terceros';
+  if(/polipropileno|rollo de laminad/.test(t)) return 'Polipropileno';
+  if(/\buv\b|barniz|encaratul|troquel|impresi[oó]n externa|tercer|maquila|servicio|cosido/.test(t)) return 'Terceros';
   if(/\b(cote|propalcote|bond|cartulina|cart[oó]n|papel|kraft|opalina|adhesivo|earth)\b/.test(t)) return 'Papel y cartón';
   return 'Otros';
 }

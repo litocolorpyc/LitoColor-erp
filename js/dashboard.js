@@ -680,7 +680,7 @@ export function renderOperario(){
   // operario y poder filtrarlos por rango de fechas" — para poder
   // encontrar y ajustar (Editar) cualquiera, no solo los últimos 15.
   const recs = DB.produccion.filter(r =>
-    (sel==='__ALL__' ? true : (r.operario||'').trim().startsWith(sel.split(' ')[0]) || r.operario===sel)
+    (sel==='__ALL__' || (r.operario||'').trim() === sel.trim())
     && enRango(r.fecha, desde, hasta)
   );
   const horas = recs.reduce((s,r)=>s+(r.tiempoHr||0),0);
