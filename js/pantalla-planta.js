@@ -2,12 +2,13 @@ import { sb } from './supabase-client.js';
 import { DB } from './store.js';
 import { loadOpp, loadProduccion } from './store.js';
 import { areaColor, fmtNum, etiquetaOrden } from './helpers.js';
-import { nombresDeAreas, piezasPendientesDeArea, asignacionPendienteDeSuborden } from './ordenes.js';
+import { nombresDeAreas, piezasEnTurnoDeArea, asignacionPendienteDeSuborden, areasConActividadPorPieza } from './ordenes.js';
 
 // Pantalla de planta (reunión 27oct26, Julián y Juan): una vista grande, de
 // solo lectura, pensada para dejar en un televisor. Va pasando por las áreas
-// (como el menú de un restaurante) mostrando, de cada una, el trabajo
-// pendiente en el orden de "Prioridad por área". Se alimenta de los mismos
+// (como el menú de un restaurante) mostrando, de cada una, las piezas a las
+// que ya les toca ese proceso (el anterior de su secuencia está cerrado),
+// en el orden de "Prioridad por área". Se alimenta de los mismos
 // datos que Órdenes: lo que Juan prioriza allá aparece aquí solo.
 
 const $ = id => document.getElementById(id);
@@ -25,7 +26,7 @@ const panelActivo = () => $('panel-pantalla-planta')?.classList.contains('active
 
 // Áreas que tienen algo pendiente ahora mismo (en el orden del maestro Áreas).
 function areasConTrabajo(){
-  return nombresDeAreas().filter(a => piezasPendientesDeArea(a).length > 0);
+  return nombresDeAreas().filter(a => piezasEnTurnoDeArea(a).length > 0);
 }
 
 function enCurso(o, p, area){
@@ -35,8 +36,12 @@ function enCurso(o, p, area){
 function filaHTML({ o, p }, i, area){
   const asignado = asignacionPendienteDeSuborden(o.orden, p.suborden, area);
   const trabajando = enCurso(o, p, area);
+  // Si la pieza ya tiene trabajo en un proceso posterior, aquí falta cerrar éste.
+  const tocadas = areasConActividadPorPieza(p);
+  const adelantada = p.procesos_requeridos.slice(p.procesos_requeridos.indexOf(area) + 1).some(a => tocadas.has(a));
   const estado = trabajando
     ? '<span class="pp-badge pp-badge-curso">En curso</span>'
+    : adelantada ? '<span class="pp-badge pp-badge-cerrar">Falta cerrar</span>'
     : (asignado && asignado.operario ? `<span class="pp-badge pp-badge-asig">${asignado.operario.split(' ')[0]}</span>` : '');
   const produce = o.cliente_produccion && o.cliente_produccion !== o.cliente ? ` <span class="pp-sub">· para ${o.cliente_produccion}</span>` : '';
   const apellido = o.producto ? `<span class="pp-prod">${o.producto}</span>` : '';
@@ -58,7 +63,7 @@ function armarPasos(){
   const areas = areaFija ? [areaFija] : areasConTrabajo();
   const pasos = [];
   areas.forEach(area => {
-    const total = piezasPendientesDeArea(area).length;
+    const total = piezasEnTurnoDeArea(area).length;
     const paginas = Math.max(1, Math.ceil(total / POR_PAGINA));
     for(let pagina = 0; pagina < paginas; pagina++) pasos.push({ area, pagina, paginas, total });
   });
@@ -76,7 +81,7 @@ function pintar(){
   }
   if(indice >= pasos.length) indice = 0;
   const { area, pagina, paginas, total } = pasos[indice];
-  const lista = piezasPendientesDeArea(area).slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
+  const lista = piezasEnTurnoDeArea(area).slice(pagina * POR_PAGINA, (pagina + 1) * POR_PAGINA);
   const color = areaColor(area);
   tablero.innerHTML = `
     <div class="pp-head" style="border-color:${color}">

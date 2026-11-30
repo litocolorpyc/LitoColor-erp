@@ -1,6 +1,6 @@
 import { sb } from './supabase-client.js';
 import { DB, normProd } from './store.js';
-import { toast, fmtCOP, fmtNum, fechaHoyLocal, exportarExcel, agregarBotonExcelVentana, etiquetaOrden, parseOrden, MARCA, MARCA_CSS, encabezadoMarca } from './helpers.js';
+import { toast, fmtCOP, fmtNum, textoConsumos, fechaHoyLocal, exportarExcel, agregarBotonExcelVentana, etiquetaOrden, parseOrden, MARCA, MARCA_CSS, encabezadoMarca } from './helpers.js';
 import { getCurrentUser } from './auth.js';
 import { areasCompletadasPorPieza, mostrarDetalleOrden } from './ordenes.js';
 import { listaAreasDisponibles, moverStockMaterial } from './registrar.js';
@@ -480,7 +480,7 @@ function abrirDetalleOP(tr, g){
   const filaOtro = r => `<tr data-desde-inicio="${(r.fecha||'') >= g.fechaIni ? '1' : '0'}"${(r.fecha||'') >= g.fechaIni ? '' : ' style="display:none"'}>
       <td><input type="checkbox" class="rep-incluir" value="${r.id}"></td>
       <td>${(r.fecha||'').slice(0,10)}</td><td>${r.suborden ?? '—'}</td><td>${esc(r.area||'')}</td><td>${esc(r.operario||'')}</td>
-      <td>${esc(r.materiaPrima ? r.materiaPrima + (r.consumoMP ? ' (' + r.consumoMP + ')' : '') : '')}</td>
+      <td>${esc(textoConsumos(r))}</td>
       <td class="num">${fmtCOP(r.valorActividad||0)}</td></tr>`;
 
   const caso = casoDe(g.key) || { estado: 'Abierto' };

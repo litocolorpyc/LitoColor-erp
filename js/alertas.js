@@ -1,7 +1,7 @@
 import { DB } from './store.js';
 import { faltanteVigente } from './registrar.js';
 import { estadoOrden } from './ordenes.js';
-import { fmtNum, etiquetaOrden } from './helpers.js';
+import { fmtNum, etiquetaOrden, consumosDeRegistro } from './helpers.js';
 import { pedidosConEntregaIncompleta } from './producto-terminado.js';
 
 function diasDesde(fechaStr){
@@ -107,7 +107,7 @@ function calcularAlertas(){
   // hasta que alguien le cargue un costo en Maestros. Sin esta alerta,
   // ese hueco en los costos podía pasar desapercibido — ver
   // descontarInventarioYCargarCosto en js/registrar.js.
-  const nombresConsumidos = new Set(DB.produccion.map(r => r.materiaPrima).filter(Boolean));
+  const nombresConsumidos = new Set(DB.produccion.flatMap(r => consumosDeRegistro(r).map(c => c.materia)).filter(Boolean));
   DB.materias_primas.filter(m => nombresConsumidos.has(m.nombre) && !m.costo_unitario).forEach(m => {
     alertas.push({
       severidad: 'media',
@@ -128,7 +128,8 @@ function calcularAlertas(){
   // nombre distinto al real) — no se descontó del inventario ni se
   // costeó nunca. Se corrige desde el Historial de la orden > "Ajustar".
   const nombresCatalogo = new Set([...DB.materias_primas.map(m=>m.nombre), ...DB.insumos_area.map(m=>m.nombre)]);
-  DB.produccion.filter(r => r.materiaPrima && !nombresCatalogo.has(r.materiaPrima)).forEach(r => {
+  DB.produccion.flatMap(r => consumosDeRegistro(r).map(c => ({ ...r, materiaPrima: c.materia })))
+    .filter(r => r.materiaPrima && !nombresCatalogo.has(r.materiaPrima)).forEach(r => {
     alertas.push({
       severidad: 'media',
       icono: '❓',

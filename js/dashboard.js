@@ -1,9 +1,9 @@
 import { sb } from './supabase-client.js';
 import { DB, normProd } from './store.js';
-import { fmtCOP, fmtNum, areaColor, rangoFechas, rangoAnterior, deltaBadge, exportarExcel, imprimirInforme, toast, wireTableScroll, etiquetaOrden } from './helpers.js';
-import { mostrarDetalleOrden, tipoTrabajoLabel, trabajoDeOrden, renderOppRecent, subprocesosDeArea, getOrdenDetalleActual } from './ordenes.js';
+import { fmtCOP, fmtNum, areaColor, rangoFechas, rangoAnterior, deltaBadge, exportarExcel, imprimirInforme, toast, wireTableScroll, etiquetaOrden, consumosDeRegistro } from './helpers.js';
+import { mostrarDetalleOrden, tipoTrabajoLabel, trabajoDeOrden, renderOppRecent, subprocesosDeArea, getOrdenDetalleActual, piezaLabelDeRegistro } from './ordenes.js';
 import { puedeEditarProduccion } from './auth.js';
-import { listaAreasDisponibles, materialSelectOptionsHTML, unidadNumericaDelMaterial, parseCantidadConsumo, descontarInventarioYCargarCosto, revertirConsumoDeRegistro, avisoConsumoNoReflejado, actualizarCostoAdicionalReproceso } from './registrar.js';
+import { listaAreasDisponibles, materialesDeOrden, montarEditorConsumos, leerEditorConsumos, errorEnConsumos, columnasDeConsumos, aplicarConsumos, revertirConsumosDeRegistro, actualizarCostoAdicionalReproceso } from './registrar.js';
 import { renderInventario } from './inventario.js';
 import { movimientosPorProduccion, agruparReprocesosPorOP, claseDeMovimiento } from './reproceso-costos.js';
 
@@ -716,8 +716,9 @@ export function renderOperario(){
         <button type="button" class="row-btn" data-editar-reg="${r.id}">Editar</button>
         <button type="button" class="row-btn row-btn-danger" data-eliminar-reg="${r.id}">Eliminar</button>
       </div></td>` : '';
-    return `<tr><td>${(r.fecha||'').slice(0,10)}</td><td>${r.actividad||'—'}</td><td class="${r.orden!=null?'fila-clicable':''}" data-orden="${r.orden??''}">${r.orden!=null ? etiquetaOrden(r.orden) : '—'}</td><td class="num">${fmtNum(r.cantidad,0)}</td><td class="num">${fmtNum(r.tiempoHr,2)}</td><td class="num">${fmtCOP(r.valorActividad)}</td>${acciones}</tr>`;
-  }).join('') || `<tr><td colspan="${puedeEditar?7:6}" style="text-align:center;color:var(--ink-faint)">Sin registros en este rango</td></tr>`;
+    const b = filaBitacora(r, sel === '__ALL__');
+    return `<tr><td>${b.fecha}</td><td>${b.actividad}</td><td class="${r.orden!=null?'fila-clicable':''}" data-orden="${r.orden??''}">${b.orden}</td><td>${b.pieza}</td><td class="num">${b.cantidad}</td><td class="num">${b.horas}</td><td>${b.materia}</td><td>${b.consumo}</td><td>${b.comentario}</td>${acciones}</tr>`;
+  }).join('') || `<tr><td colspan="${puedeEditar?10:9}" style="text-align:center;color:var(--ink-faint)">Sin registros en este rango</td></tr>`;
 
   document.querySelectorAll('#tbl-op-log tbody td[data-orden]').forEach(td => {
     if(!td.dataset.orden) return;
@@ -727,6 +728,26 @@ export function renderOperario(){
     document.querySelectorAll('#tbl-op-log [data-editar-reg]').forEach(b => b.addEventListener('click', () => abrirEdicionRegistro(parseInt(b.dataset.editarReg, 10))));
     document.querySelectorAll('#tbl-op-log [data-eliminar-reg]').forEach(b => b.addEventListener('click', () => eliminarRegistroLog(parseInt(b.dataset.eliminarReg, 10))));
   }
+}
+
+// Celdas de un registro en la Bitácora (pantalla e impresión), con las
+// mismas columnas del Historial de producción de la orden.
+const escHTML = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+function piezaDeRegistro(r){
+  return r.orden == null ? '—' : piezaLabelDeRegistro(r, DB.opp_piezas.filter(p => p.orden === r.orden));
+}
+function filaBitacora(r, conOperario){
+  const consumos = consumosDeRegistro(r);
+  const lineas = campo => consumos.map(c => `<div>${escHTML(c[campo] || '—')}</div>`).join('') || '—';
+  return {
+    fecha: `${(r.fecha||'').slice(0,10)}${r.horaIni ? ' ' + r.horaIni.slice(0,5) : ''}${r.horaFin ? ' – ' + r.horaFin.slice(0,5) : ''}`,
+    actividad: escHTML(r.actividad || '—') + (conOperario ? `<div class="card-hint">${escHTML(r.operario || '—')}</div>` : ''),
+    orden: r.orden != null ? etiquetaOrden(r.orden) : '—',
+    pieza: piezaDeRegistro(r),
+    cantidad: fmtNum(r.cantidad,0), horas: fmtNum(r.tiempoHr,2),
+    materia: lineas('materia'), consumo: lineas('consumo'),
+    comentario: escHTML(r.comentario || '')
+  };
 }
 
 // Consolidado de TODOS los operarios en el rango (Julián, 27oct26): una fila
@@ -804,13 +825,11 @@ function imprimirOperario(){
     secciones: [{
       titulo: 'Bitácora',
       columnas: [
-        { key:'fecha', label:'Fecha' }, { key:'operario', label:'Operario' }, { key:'actividad', label:'Actividad' }, { key:'orden', label:'Orden' },
-        { key:'cantidad', label:'Cant.', num:true }, { key:'horas', label:'Horas', num:true }, { key:'valor', label:'Valor', num:true }
+        { key:'fecha', label:'Fecha / Hora inicio – fin' }, { key:'actividad', label:'Actividad' }, { key:'orden', label:'Orden' }, { key:'pieza', label:'Pieza' },
+        { key:'cantidad', label:'Cantidad', num:true }, { key:'horas', label:'Horas', num:true }, { key:'materia', label:'Materia prima' }, { key:'consumo', label:'Consumo' }, { key:'comentario', label:'Comentario' }
       ],
-      filas: ultimoOperarioLog.slice().sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'')).map(r => ({
-        fecha:(r.fecha||'').slice(0,10), operario:r.operario||'—', actividad:r.actividad||'—', orden:r.orden??'—',
-        cantidad:fmtNum(r.cantidad,0), horas:fmtNum(r.tiempoHr,2), valor:fmtCOP(r.valorActividad)
-      }))
+      filas: ultimoOperarioLog.slice().sort((a,b)=>(b.fecha||'').localeCompare(a.fecha||'') || (b.horaIni||'').localeCompare(a.horaIni||''))
+        .map(r => filaBitacora(r, k.quien === 'Toda la planta'))
     }]
   });
 }
@@ -858,52 +877,12 @@ function actualizarWrapReprocesoEdicion(){
   document.getElementById('ole-reproceso-wrap').style.display = document.getElementById('ole-reproceso').value === 'Si' ? '' : 'none';
 }
 
-// Insumo consumido + Consumo — mismo desplegable y misma lógica que usa
-// Registrar (ver js/registrar.js), reutilizados acá para que Jefe de
-// Producción/Gerencia/Admin puedan AJUSTAR el consumo de materia prima de
-// un registro ya guardado (pedido: "debe existir una correlación entre
-// inventarios, insumos por área y materia prima" — ver guardarEdicionRegistro,
-// que revierte el descuento anterior y aplica el nuevo).
-function materialesDeOrdenPara(orden){
-  return orden != null
-    ? [...new Set(DB.opp_piezas.filter(p => p.orden === orden).map(p => p.papel).filter(Boolean))]
-    : [];
-}
-function poblarMaterialEdicion(area, valorActual, consumoActualTexto, materialesOrden){
-  const sel = document.getElementById('ole-materia-select');
-  const otro = document.getElementById('ole-materia-otro');
-  const consumoNum = document.getElementById('ole-consumo-num');
-  const consumoTxt = document.getElementById('ole-consumo');
-  const consumoLabel = document.getElementById('ole-consumo-label');
-  sel.innerHTML = materialSelectOptionsHTML(area, valorActual, materialesOrden);
-  const otroSeleccionado = sel.value === '__otro__';
-  otro.style.display = otroSeleccionado ? 'block' : 'none';
-  otro.value = otroSeleccionado ? (valorActual || '') : '';
-
-  const unidad = valorActual ? unidadNumericaDelMaterial(area, valorActual) : null;
-  consumoLabel.textContent = 'Consumo' + (unidad ? ' (' + unidad + ')' : '');
-  consumoNum.dataset.unidad = unidad || '';
-  consumoNum.style.display = unidad ? 'block' : 'none';
-  consumoTxt.style.display = unidad ? 'none' : 'block';
-  consumoNum.value = unidad ? parseCantidadConsumo(consumoActualTexto) : '';
-  consumoTxt.value = unidad ? '' : (consumoActualTexto || '');
-}
-function wireMaterialSelectEdicion(){
-  const sel = document.getElementById('ole-materia-select');
-  const otro = document.getElementById('ole-materia-otro');
-  const consumoNum = document.getElementById('ole-consumo-num');
-  const consumoTxt = document.getElementById('ole-consumo');
-  const consumoLabel = document.getElementById('ole-consumo-label');
-  sel.onchange = () => {
-    otro.style.display = sel.value === '__otro__' ? 'block' : 'none';
-    if(sel.value === '__otro__') otro.focus();
-    const areaActual = document.getElementById('ole-area').value;
-    const unidad = (sel.value && sel.value !== '__otro__') ? unidadNumericaDelMaterial(areaActual, sel.value) : null;
-    consumoNum.dataset.unidad = unidad || '';
-    consumoNum.style.display = unidad ? 'block' : 'none';
-    consumoTxt.style.display = unidad ? 'none' : 'block';
-    consumoLabel.textContent = 'Consumo' + (unidad ? ' (' + unidad + ')' : '');
-  };
+// Materiales consumidos: mismo editor que usa Registrar (ver
+// js/registrar.js), para que Jefe de Producción/Gerencia/Admin puedan
+// ajustar el consumo de un registro ya guardado — guardarEdicionRegistro
+// revierte el descuento anterior y aplica el nuevo.
+function poblarConsumosEdicion(area, orden, items){
+  montarEditorConsumos(document.getElementById('ole-consumos'), { area, materialesOrden: materialesDeOrden(orden), items });
 }
 
 // El operario a veces elige mal la suborden/pieza al registrar (o registra
@@ -948,24 +927,21 @@ function abrirEdicionRegistro(id){
   poblarSelectOrdenEdicion(row.orden);
   poblarSelectPiezaEdicion(row.orden, row.op);
   poblarSelectSubprocesoEdicion(row.area, row.subproceso);
-  let materialesOrden = materialesDeOrdenPara(row.orden);
-  poblarMaterialEdicion(row.area, row.materiaPrima, row.consumoMP, materialesOrden);
-  wireMaterialSelectEdicion();
+  poblarConsumosEdicion(row.area, row.orden, consumosDeRegistro(row));
+  const ordenElegida = () => ordenSel.value ? parseInt(ordenSel.value, 10) : null;
+  // Al cambiar de área u orden se actualizan las listas sin perder lo escrito.
+  const repoblarConsumos = () => poblarConsumosEdicion(areaSel.value, ordenElegida(), leerEditorConsumos(document.getElementById('ole-consumos')));
   areaSel.onchange = () => {
     poblarSelectActividadEdicion(areaSel.value, null);
     poblarSelectMaquinaEdicion(areaSel.value, null);
     poblarSelectSubprocesoEdicion(areaSel.value, null);
-    poblarMaterialEdicion(areaSel.value, null, null, materialesOrden);
+    repoblarConsumos();
   };
-  // Si se cambia la orden (ej. el operario había marcado la que no era),
-  // la Suborden/Pieza y los materiales "de esta orden" del desplegable de
-  // Insumo consumido tienen que refrescarse para la orden nueva — si no,
-  // quedarían apuntando a la pieza/papel de la orden vieja.
+  // Si se cambia la orden (ej. el operario había marcado la que no era), la
+  // Suborden/Pieza y los materiales "de esta orden" se refrescan.
   ordenSel.onchange = () => {
-    const nuevaOrden = ordenSel.value ? parseInt(ordenSel.value, 10) : null;
-    poblarSelectPiezaEdicion(nuevaOrden, null);
-    materialesOrden = materialesDeOrdenPara(nuevaOrden);
-    poblarMaterialEdicion(areaSel.value, null, null, materialesOrden);
+    poblarSelectPiezaEdicion(ordenElegida(), null);
+    repoblarConsumos();
   };
 
   document.getElementById('ole-hora-ini').value = row.horaIni || '';
@@ -1056,21 +1032,9 @@ async function guardarEdicionRegistro(){
     return;
   }
 
-  // Insumo consumido / Consumo — lo que YA estaba guardado en el registro
-  // (para revertirlo del inventario) y lo que queda en el formulario
-  // (para aplicarlo). Ver poblarMaterialEdicion/wireMaterialSelectEdicion.
-  const unidadAnterior = row.materiaPrima ? unidadNumericaDelMaterial(row.area, row.materiaPrima) : null;
-  const cantidadAnterior = unidadAnterior ? parseFloat(parseCantidadConsumo(row.consumoMP)) : NaN;
-
-  const materiaSel = document.getElementById('ole-materia-select');
-  const materiaNueva = materiaSel.value === '__otro__'
-    ? (document.getElementById('ole-materia-otro').value.trim() || null)
-    : (materiaSel.value || null);
-  const consumoNumEl = document.getElementById('ole-consumo-num');
-  const usaConsumoNumericoNuevo = consumoNumEl && consumoNumEl.style.display !== 'none';
-  const consumoNuevoTexto = usaConsumoNumericoNuevo
-    ? (consumoNumEl.value ? consumoNumEl.value + (consumoNumEl.dataset.unidad ? ' ' + consumoNumEl.dataset.unidad : '') : null)
-    : (document.getElementById('ole-consumo').value.trim() || null);
+  const consumos = leerEditorConsumos(document.getElementById('ole-consumos'));
+  const errorConsumos = errorEnConsumos(consumos);
+  if(errorConsumos){ toast(errorConsumos, 6000); return; }
 
   // Una actividad ASIGNADA (todavía no iniciada) puede tener las dos horas
   // vacías — eso es normal. Lo que no vale es tener Hora fin sin Hora
@@ -1121,8 +1085,7 @@ async function guardarEdicionRegistro(){
     maquina: document.getElementById('ole-maquina').value || null,
     subproceso: subprocesoSel.value || null,
     cantidad: parseFloat(document.getElementById('ole-cantidad').value || 0),
-    materia_prima: materiaNueva,
-    consumo_mp: consumoNuevoTexto,
+    ...columnasDeConsumos(consumos),
     comentario: document.getElementById('ole-comentario').value || null,
     reproceso: document.getElementById('ole-reproceso').value,
     motivo_reproceso: document.getElementById('ole-reproceso').value === 'Si' ? (document.getElementById('ole-motivo-reproceso').value || null) : null,
@@ -1149,20 +1112,10 @@ async function guardarEdicionRegistro(){
     // registro ya había descontado con el material/área ANTERIOR, después
     // aplica el consumo NUEVO. Si el material no cambió, es prácticamente
     // un neteo; si cambió de material o de área, cada uno queda correcto.
-    if(row.materiaPrima && !isNaN(cantidadAnterior) && cantidadAnterior > 0){
-      await revertirConsumoDeRegistro(row.materiaPrima, row.area, cantidadAnterior, id);
-    }
-    let avisoConsumo = '';
-    if(usaConsumoNumericoNuevo && materiaNueva){
-      const cantidadNueva = parseFloat(consumoNumEl.value);
-      if(cantidadNueva > 0){
-        const resultado = await descontarInventarioYCargarCosto({
-          nombre: materiaNueva, area: areaEditada, cantidad: cantidadNueva,
-          orden: data[0].orden, suborden: data[0].suborden, fecha: data[0].fecha, produccionId: id
-        });
-        avisoConsumo = avisoConsumoNoReflejado(resultado, materiaNueva);
-      }
-    }
+    await revertirConsumosDeRegistro(row);
+    const avisoConsumo = await aplicarConsumos(consumos, {
+      area: areaEditada, orden: data[0].orden, suborden: data[0].suborden, fecha: data[0].fecha, produccionId: id
+    });
 
     await actualizarCostoAdicionalReproceso({
       produccionId: id, orden: data[0].orden, suborden: data[0].suborden,
@@ -1208,11 +1161,7 @@ async function eliminarRegistroLog(id){
     // Si este registro había descontado un material, se le devuelve al
     // inventario antes de borrarlo — si no, el stock queda decontado para
     // siempre por un registro que ya ni existe.
-    const unidad = row.materiaPrima ? unidadNumericaDelMaterial(row.area, row.materiaPrima) : null;
-    const cantidad = unidad ? parseFloat(parseCantidadConsumo(row.consumoMP)) : NaN;
-    if(row.materiaPrima && !isNaN(cantidad) && cantidad > 0){
-      await revertirConsumoDeRegistro(row.materiaPrima, row.area, cantidad, id);
-    }
+    await revertirConsumosDeRegistro(row);
 
     const { error } = await sb.from('produccion').delete().eq('id', id);
     if(error) throw error;
@@ -1472,7 +1421,10 @@ function wireExportButtons(){
   if(btnOpExportar) btnOpExportar.addEventListener('click', () => {
     exportarExcel('LitoColor_bitacora_operario.xlsx', [{
       nombre: 'Bitácora',
-      filas: ultimoOperarioLog.map(r => ({ Fecha: (r.fecha||'').slice(0,10), Operario: r.operario, Actividad: r.actividad, Orden: etiquetaOrden(r.orden), Cantidad: r.cantidad, 'Horas': r.tiempoHr, Valor: r.valorActividad }))
+      filas: ultimoOperarioLog.map(r => { const c = consumosDeRegistro(r); return {
+        Fecha: (r.fecha||'').slice(0,10), 'Hora inicio': r.horaIni || '', 'Hora fin': r.horaFin || '', Operario: r.operario, Actividad: r.actividad,
+        Orden: r.orden != null ? etiquetaOrden(r.orden) : '', Pieza: r.orden != null ? piezaDeRegistro(r).replace(/<[^>]+>/g, '') : '', Cantidad: r.cantidad, Horas: r.tiempoHr,
+        'Materia prima': c.map(x => x.materia || '—').join(' | '), Consumo: c.map(x => x.consumo || '—').join(' | '), Comentario: r.comentario || '', Valor: r.valorActividad }; })
     }]);
   });
 

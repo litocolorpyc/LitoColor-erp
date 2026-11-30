@@ -45,8 +45,8 @@
         <button class="tab-btn" data-tab="dashboard-gerente" role="tab">Resumen gerencial</button>
         <button class="tab-btn" data-tab="resultado-areas" role="tab">Resultado por Área Comercial</button>
         <button class="tab-btn active" data-tab="gerencial" role="tab">Gerencial</button>
-        <button class="tab-btn" data-tab="dashboard-op" role="tab">Dashboard OP</button>
         <button class="tab-btn" data-tab="produccion" role="tab">Producción</button>
+        <button class="tab-btn" data-tab="dashboard-op" role="tab">Producción por OP</button>
         <button class="tab-btn" data-tab="operario" role="tab">Operario</button>
       </div>
       <div class="sidebar-group">
@@ -227,7 +227,7 @@
 
     <section class="tab-panel" id="panel-dashboard-op">
       <div class="card">
-        <h2 class="card-title">Dashboard OP</h2>
+        <h2 class="card-title">Producción por OP</h2>
         <p class="card-hint" style="margin-top:0">Cuánto se presupuestó y cuánto ha costado cada orden. <b>Margen</b> = costo presupuestado − mano de obra − otros costos. Haz clic en una orden para desplegar sus subórdenes.</p>
         <div class="form-row">
           <div class="field" style="max-width:200px"><label>Mes de la orden</label><select id="dop-mes"></select></div>
@@ -374,6 +374,7 @@
               <option value="material">OP que consumen una materia prima / insumo</option>
               <option value="laminadas">OP laminadas (cantidad y área)</option>
               <option value="argolladas">OP argolladas (cantidad)</option>
+              <option value="troqueladas">OP troqueladas (cantidad)</option>
               <option value="piso">Parámetros de piso: presupuestado vs. real</option>
               <option value="inductores">Inductores por suborden (tiros y m²)</option>
             </select></div>
@@ -459,7 +460,7 @@
     <section class="tab-panel" id="panel-pantalla-planta">
       <div class="card">
         <h2 class="card-title">Pantalla de planta</h2>
-        <p class="card-hint" style="margin-top:0">Pensada para un televisor: pasa por las áreas mostrando el trabajo pendiente en el orden de "Prioridad por área" (lo que se prioriza en Órdenes aparece aquí solo). Para abrirla directo: <b>?pantalla=planta</b> al final de la dirección del sistema.</p>
+        <p class="card-hint" style="margin-top:0">Pensada para un televisor: pasa por las áreas mostrando las piezas a las que ya les toca ese proceso (el anterior está cerrado), en el orden de "Prioridad por área" (lo que se prioriza en Órdenes aparece aquí solo). Para abrirla directo: <b>?pantalla=planta</b> al final de la dirección del sistema.</p>
         <div class="form-row">
           <div class="field"><label>Mostrar</label><select id="pp-area"></select></div>
           <div class="field" style="max-width:180px"><label>Cambiar cada</label>
@@ -720,10 +721,10 @@
         <button type="button" class="btn-secondary" id="op-exportar">⬇ Exportar a Excel</button>
       </div>
       <div class="kpi-row" id="op-kpis"></div>
-      <div class="grid-2">
+      <div>
         <div class="card">
           <div class="card-head"><h3>Horas por área</h3><span class="card-hint" id="op-chart-hint">de este operario</span></div>
-          <canvas id="chart-op-area" height="220"></canvas>
+          <canvas id="chart-op-area" height="80"></canvas>
         </div>
         <div class="card" id="op-log-card" data-no-excel>
           <div class="card-head">
@@ -734,8 +735,8 @@
             </span>
           </div>
           <div class="table-wrap">
-            <table id="tbl-op-log">
-              <thead><tr><th>Fecha</th><th>Actividad</th><th>Orden</th><th class="num">Cant.</th><th class="num">Hrs</th><th class="num">Valor</th><th id="op-log-th-acciones" style="display:none">Acciones</th></tr></thead>
+            <table id="tbl-op-log" class="detalle-mini-table">
+              <thead><tr><th>Fecha / Hora inicio – fin</th><th>Actividad</th><th>Orden</th><th>Pieza</th><th class="num">Cantidad</th><th class="num">Horas</th><th>Materia prima</th><th>Consumo</th><th>Comentario</th><th id="op-log-th-acciones" style="display:none">Acciones</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -801,18 +802,8 @@
           <div class="field"><label>Responsable</label><input type="text" id="ole-responsable-reproceso" list="reg-responsables-datalist" placeholder="quién/qué lo causó"></div>
           <div class="field"><label>Costo adicional <span class="card-hint">(opcional)</span></label><input type="number" id="ole-costo-adicional-reproceso" min="0"></div>
         </div>
-        <div class="form-row">
-          <div class="field">
-            <label>Insumo consumido</label>
-            <select id="ole-materia-select"></select>
-            <input type="text" id="ole-materia-otro" placeholder="especifica el insumo" style="display:none;margin-top:5px">
-          </div>
-          <div class="field">
-            <label id="ole-consumo-label">Consumo</label>
-            <input type="number" id="ole-consumo-num" min="0" step="0.01" placeholder="cantidad" style="display:none">
-            <input type="text" id="ole-consumo" placeholder="ej. 2 planchas, 150 g" style="display:none">
-          </div>
-        </div>
+        <div class="detalle-orden-obs" style="margin-bottom:8px"><b>Materiales consumidos</b></div>
+        <div id="ole-consumos"></div>
         <span class="card-hint">Al cambiar el insumo o la cantidad, el inventario se ajusta solo: se devuelve lo que este registro había descontado y se aplica lo nuevo.</span>
         <div class="form-row">
           <div class="field"><label id="ole-terminado-label">¿Quedó terminado este proceso?</label><select id="ole-proceso-completo"><option value="No">No, continuaré después</option><option value="Si" selected>Sí, terminé este proceso</option></select></div>
@@ -1717,7 +1708,7 @@
           <a href="#ayuda-indicadores-danos">Indicadores de daños</a>
           <a href="#ayuda-producto-terminado">Producto terminado</a>
           <a href="#ayuda-danos-equipos">Daños de equipos</a>
-          <a href="#ayuda-dashboard-op">Dashboard OP e inductores</a>
+          <a href="#ayuda-dashboard-op">Producción por OP e inductores</a>
           <a href="#ayuda-informes-op">Informes de órdenes</a>
           <a href="#ayuda-pantalla-planta">Pantalla de planta</a>
           <a href="#ayuda-administrativo">Panel administrativo</a>
@@ -1741,7 +1732,7 @@
             <tr><td>Operario</td><td>Solo la pantalla de Registro de tiempos</td></tr>
             <tr><td>Jefe de Producción / Diseñador</td><td>Producción, Operario, Calendario, Alertas, Órdenes, Registrar, Reprocesos, Inventario, Producto terminado, Daños de equipos, Informes de órdenes, Pantalla de planta, Remisión, y sus maestros</td></tr>
             <tr><td>Administradora</td><td>Panel administrativo (arranca ahí), Gerencial, Registrar costo, Registrar Venta, Remisión, Inventario, Reprocesos, Alertas y maestros de Clientes/Proveedores/Materias primas/Empleados</td></tr>
-            <tr><td>Gerente / Admin</td><td>Todo lo anterior, más Dashboard OP, Usuarios y la matriz de permisos. <b>Resumen gerencial</b> y <b>Resultado por Área Comercial</b> son solo del Gerente. Lo que ve cada rol se puede cambiar en Usuarios.</td></tr>
+            <tr><td>Gerente / Admin</td><td>Todo lo anterior, más Producción por OP, Usuarios y la matriz de permisos. <b>Resumen gerencial</b> y <b>Resultado por Área Comercial</b> son solo del Gerente. Lo que ve cada rol se puede cambiar en Usuarios.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1772,8 +1763,9 @@
         <div class="help-tip"><b>Importante:</b> ahora el sistema NO te deja iniciar sin elegir la Orden, y si esa orden tiene piezas cargadas, tampoco sin elegir la Pieza. Si intentas iniciar sin eso, el campo se pone en rojo y te avisa qué falta.</div>
         <h4>Trabajo sin orden asignada</h4>
         <p>Si vas a trabajar algo que todavía no tiene una orden formal (ej. una Impresión Digital suelta o un Servicio de Trabajo Externo rápido), marca la casilla <b>"Trabajo sin orden asignada"</b> — los campos Orden y Pieza se ocultan y aparece uno de "Cliente / concepto del trabajo" para que escribas de qué se trata. Sigue siendo obligatorio llenarlo.</p>
-        <h4>Insumo consumido</h4>
-        <p>En la tarjeta de la actividad en curso, "Insumo consumido" junta tres cosas: <b>el/los papel(es) de esta orden</b> (el que se eligió para cada pieza al crearla, sin importar en qué área estés), <b>las materias primas que esa área tenga vinculadas</b> (Maestros &gt; Materias primas &gt; "Áreas que consumen"), y <b>los insumos por defecto de esa área</b> (Maestros &gt; Materiales por área — planchas, tinta, colbón, grapas, etc.). El desplegable las separa en dos grupos, <b>Materia prima</b> e <b>Insumo</b>, para que se vea claro cuál es cuál. Si el insumo que usaste no aparece igual en la lista, elige <b>"Otro / no está en la lista…"</b> y escríbelo — igual queda registrado. Cuando el insumo tiene una unidad definida (kg, unidad, rollo…), el campo "Consumo" se vuelve un número y la unidad aparece sola al lado; si no, escribes libremente.</p>
+        <h4>Materiales consumidos</h4>
+        <p>Al finalizar o pausar una actividad puedes anotar <b>varias materias primas o insumos, cada uno con su consumo</b>: aparecen dos filas y con <b>+ Agregar otro material</b> se suman más. Cada fila descuenta su inventario y carga su costo a la orden. No repitas el mismo material en dos filas: anota la cantidad total en una sola.</p>
+        <p>En la lista de cada fila se juntan tres cosas: <b>el/los papel(es) de esta orden</b> (el que se eligió para cada pieza al crearla, sin importar en qué área estés), <b>las materias primas que esa área tenga vinculadas</b> (Maestros &gt; Materias primas &gt; "Áreas que consumen"), y <b>los insumos por defecto de esa área</b> (Maestros &gt; Materiales por área — planchas, tinta, colbón, grapas, etc.). El desplegable las separa en dos grupos, <b>Materia prima</b> e <b>Insumo</b>, para que se vea claro cuál es cuál. Si el insumo que usaste no aparece igual en la lista, elige <b>"Otro / no está en la lista…"</b> y escríbelo — igual queda registrado. Cuando el insumo tiene una unidad definida (kg, unidad, rollo…), el campo "Consumo" se vuelve un número y la unidad aparece sola al lado; si no, escribes libremente.</p>
         <h4>Insumo Directo vs. Indirecto</h4>
         <p>Cada insumo de <b>Maestros &gt; Materiales por área</b> tiene un "Tipo de consumo": <b>Directo</b> (lo normal — su costo se le carga a la orden que se esté trabajando cuando se registre, ej. una plancha CTP de un trabajo puntual) o <b>Indirecto</b> (gasto de planta que no es de ninguna orden específica, ej. grasa de mantenimiento o aseo). Un insumo Indirecto sigue descontando del inventario igual que cualquier otro, pero su costo NO se le carga a la orden — queda como un costo suelto más, igual que arriendo o nómina, y se reparte proporcional en Rentabilidad por Orden. La <b>materia prima</b> (papel, laminados, etc.) no tiene esta opción: por definición siempre es Directa, es lo que la orden consume.</p>
         <h4>Finalizar o pausar</h4>
@@ -1801,6 +1793,7 @@
         <p><b>Ver detalle:</b> muestra absolutamente todo — ficha técnica completa de cada pieza (tamaño, papel, tintas, corte, acabados…), procesos con su check, materiales consumidos, horas por operario/máquina, y el comparativo de Presupuesto vs. Real. Tiene un botón <b>"🖨 Imprimir"</b> para cuando no hay pantalla a mano en planta — abre una hoja limpia lista para imprimir.</p>
         <p><b>Historial de producción y ajuste de consumos:</b> dentro del detalle de la orden, la tabla "Historial de producción" lista cada registro con su Materia prima y Consumo. <b>Solo Jefe de Producción, Gerencia o Admin</b> ven un botón <b>"Ajustar"</b> en cada fila — abre "Corregir registro" (en Operario) con ese registro puntual, donde se puede cambiar el insumo consumido y la cantidad. Al guardar, el inventario se ajusta solo: se devuelve al stock lo que ese registro había descontado antes y se aplica de nuevo con los valores corregidos — así Inventario, Materias primas/Materiales por área y los costos de la orden quedan siempre correlacionados con lo que dice el registro.</p>
         <p><b>Ver y corregir TODOS los registros de un operario:</b> en Operario, la tarjeta "Bitácora" ya no se limita a los últimos 15 — con el filtro de fechas de arriba (mismo estilo que Producción/Gerencial) se puede ver cualquier rango, incluso "Todo". Eso sirve para encontrar y corregir cualquier registro viejo (botón "Editar"), no solo los recientes.</p>
+        <p>La <b>Bitácora</b> muestra: fecha y hora de inicio y fin, actividad, orden, pieza, cantidad, horas, materia prima, consumo, comentario y las acciones <b>Editar</b> y <b>Eliminar</b>. Al eliminar un registro, su material vuelve al inventario.</p>
         <table>
           <thead><tr><th>Estado</th><th>Significa</th></tr></thead>
           <tbody>
@@ -1897,6 +1890,7 @@
       <div class="card" id="ayuda-pantalla-planta">
         <div class="card-head"><h3>Pantalla de planta</h3></div>
         <p>En <b>Operación → Pantalla de planta</b> hay una vista grande y de solo lectura pensada para un televisor. Va pasando por las áreas (Corte inicial, Litografía, Terminado…) mostrando el trabajo pendiente de cada una <b>en el orden de "Prioridad por área"</b> de Órdenes: número de orden y pieza, cliente (y para quién se produce), producto, cantidad, y si ya está <b>en curso</b> o <b>asignada a un operario</b>. Si un área tiene más trabajo del que cabe, lo muestra en varias páginas.</p>
+        <p>Cada pieza aparece <b>solo en el proceso que le toca</b> según la secuencia definida en la orden: pasa al siguiente cuando el anterior queda <b>cerrado</b> ("Sí, terminé este proceso"). Si una pieza ya tiene trabajo en un proceso posterior pero sigue en uno anterior, se marca <b>Falta cerrar</b>: hay que registrar ese proceso como terminado. "Prioridad por área", en Órdenes, sigue mostrando todo lo pendiente para planear.</p>
         <p>Para el televisor: abre el sistema con <b>?pantalla=planta</b> al final de la dirección, inicia sesión una vez (por ejemplo con el usuario del Jefe de Producción) y pulsa <b>⛶ Pantalla completa</b>. Puedes dejar una sola área fija o rotar entre todas, y elegir cada cuántos segundos cambia. Los datos se actualizan solos cada 2 minutos; lo que Juan prioriza en Órdenes aparece sin tocar la pantalla.</p>
       </div>
 
@@ -1948,14 +1942,14 @@
       </div>
 
       <div class="card" id="ayuda-dashboard-op">
-        <div class="card-head"><h3>Dashboard OP e inductores</h3></div>
-        <p>En <b>Principal → Dashboard OP</b> hay una fila por orden con <b>Costo presupuestado</b>, <b>Costo mano de obra</b>, <b>Otros costos</b>, <b>Margen</b> (presupuestado − mano de obra − otros) y <b>Estado</b>. Se filtra por mes, estado o búsqueda, y abajo está el resumen <b>mes a mes</b>. Al hacer clic en una orden se despliega: costos por suborden (planchas, papel, polipropileno, colbón, argolla, terceros y mano de obra por área), el presupuesto de cada suborden (se guarda al <b>importar la orden desde Excel</b>), los inductores y el detalle de cada costo. Los costos sin suborden aparecen en la columna <b>General</b>. Mientras una orden no esté terminada, su margen es parcial: todavía le faltan costos.</p>
+        <div class="card-head"><h3>Producción por OP e inductores</h3></div>
+        <p>En <b>Principal → Producción por OP</b> hay una fila por orden con <b>Costo presupuestado</b>, <b>Costo mano de obra</b>, <b>Otros costos</b>, <b>Margen</b> (presupuestado − mano de obra − otros) y <b>Estado</b>. Se filtra por mes, estado o búsqueda, y abajo está el resumen <b>mes a mes</b>. Al hacer clic en una orden se despliega: costos por suborden (planchas, papel, polipropileno, colbón, argolla, terceros y mano de obra por área), el presupuesto de cada suborden (se guarda al <b>importar la orden desde Excel</b>), los inductores y el detalle de cada costo. Los costos sin suborden aparecen en la columna <b>General</b>. Mientras una orden no esté terminada, su margen es parcial: todavía le faltan costos.</p>
         <p><b>Inductores.</b> <b>Tiros de litografía</b> = pasadas (tiro + retiro) × tamaños; la máquina sale del área del tamaño (hasta 1750 cm² = GTO: de 1 a 4 tintas es una pasada y más de 4 son dos; si es mayor = Adast: cada tinta es una pasada). <b>Tiros de troqueladora</b> = tamaños de las piezas troqueladas. <b>m² laminados</b> = tamaños × área × lados. <b>m² engomados</b> = tamaños × área de la carátula × 2, si la orden va encaratulada. Lo <b>programado</b> usa los tamaños programados; lo <b>real</b> usa la cantidad que reportan los operarios en esa área (en engomado, solo la actividad de poner carátula). Por eso es importante que cada operario reporte la cantidad en la misma unidad (tamaños o pliegos) y sin repetir lo que ya reportó otra persona; cuando el real supera por mucho lo programado aparece el aviso ⚠️.</p>
       </div>
 
       <div class="card" id="ayuda-informes-op">
         <div class="card-head"><h3>Informes de órdenes</h3></div>
-        <p>En <b>Operación → Informes de órdenes</b> eliges el informe, el rango de fechas y pulsas <b>Consultar</b>: listar OP, OP por cliente, OP que consumen un material o insumo (con cantidades), OP laminadas (cantidad y área), OP argolladas <b>Parámetros de piso</b> (producción por hora real vs. el estándar de cada área, que se define en la misma pantalla: litografía y troquelado en tiros, plastificado y engomado en m²) e <b>Inductores por suborden</b>. Todos se pueden imprimir.</p>
+        <p>En <b>Operación → Informes de órdenes</b> eliges el informe, el rango de fechas y pulsas <b>Consultar</b>: listar OP, OP por cliente, OP que consumen un material o insumo (con cantidades), OP troqueladas, OP laminadas (cantidad y área), OP argolladas <b>Parámetros de piso</b> (producción por hora real vs. el estándar de cada área, que se define en la misma pantalla: litografía y troquelado en tiros, plastificado y engomado en m²) e <b>Inductores por suborden</b>. Todos se pueden imprimir.</p>
         <p>En una orden, cada pieza puede pedir <b>más de un material</b> ("Otros materiales de esta pieza"): por ejemplo 500 pliegos del papel principal y 100 de otro. Al imprimir una orden, cada pieza sale en su propia hoja.</p>
       </div>
 

@@ -427,3 +427,28 @@ export function activarExcelEnTarjetas(raiz){
     }
   });
 }
+
+// ---------- consumos de un registro de producción ----------
+// Un registro puede consumir varios materiales: el primero va en
+// materiaPrima/consumoMP y los demás en consumosExtra.
+export function consumosDeRegistro(r){
+  const extras = Array.isArray(r.consumosExtra) ? r.consumosExtra : [];
+  return [{ materia: r.materiaPrima || null, consumo: r.consumoMP || null },
+    ...extras.map(x => ({ materia: x.materia_prima || null, consumo: x.consumo_mp || null }))]
+    .filter(c => c.materia || c.consumo);
+}
+export const textoConsumos = (r, separador = ' · ') =>
+  consumosDeRegistro(r).map(c => [c.materia, c.consumo].filter(Boolean).join(' — ')).join(separador);
+
+// Material al que corresponde un movimiento "Consumo automático — X (n)".
+export function nombreEnComentarioConsumo(m){
+  const x = (m.comentario || '').match(/^Consumo automático(?: \(recalculado\))? — (.*) \([^()]*\)$/);
+  return x ? x[1] : null;
+}
+// Costos automáticos de UNO de los materiales de un registro. `movs` puede
+// ser cualquier lista de movimientos; se filtran los de ese registro.
+export function costosAutoDeConsumo(movs, r, materia){
+  const propios = movs.filter(m => m.produccion_id === r.id && (m.comentario || '').startsWith('Consumo automático'));
+  if(consumosDeRegistro(r).length <= 1) return propios;
+  return propios.filter(m => nombreEnComentarioConsumo(m) === materia);
+}

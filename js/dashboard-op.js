@@ -1,4 +1,4 @@
-// Dashboard OP (pedido nov-2026, Excel "Dashboard OP"): una fila por orden con
+// Producción por OP (pedido nov-2026, Excel "Dashboard OP"): una fila por orden con
 // costo presupuestado, mano de obra, otros costos, margen y estado; al hacer
 // clic se despliega suborden por suborden. Es de solo lectura.
 //  · Margen = costo presupuestado − mano de obra − otros costos.
@@ -212,7 +212,7 @@ function pintarDespliegue(){
 function imprimirLista(){
   if(!filasVisibles.length){ toast('No hay órdenes para imprimir'); return; }
   const t = sumar(filasVisibles);
-  imprimirInforme({ titulo: 'Dashboard OP', subtitulo: `${t.n} orden(es) · presupuestado ${fmtCOP(t.pres)} · mano de obra ${fmtCOP(t.mo)} · otros costos ${fmtCOP(t.otros)}`,
+  imprimirInforme({ titulo: 'Producción por OP', subtitulo: `${t.n} orden(es) · presupuestado ${fmtCOP(t.pres)} · mano de obra ${fmtCOP(t.mo)} · otros costos ${fmtCOP(t.otros)}`,
     secciones: [{ titulo: 'Costos por orden', columnas: [{ key: 'nombre', label: 'Orden' }, { key: 'pres', label: 'Costo presupuestado', num: true }, { key: 'mo', label: 'Costo mano de obra', num: true }, { key: 'otros', label: 'Otros costos', num: true }, { key: 'margen', label: 'Margen', num: true }, { key: 'estado', label: 'Estado' }],
       filas: filasVisibles.map(f => ({ nombre: esc(f.nombre), pres: f.pres != null ? fmtCOP(f.pres) : '—', mo: fmtCOP(f.mo), otros: fmtCOP(f.otros), margen: f.margen != null ? fmtCOP(f.margen) : '—', estado: `${f.estado.label}${f.estado.pct != null ? ' (' + f.estado.pct + '%)' : ''}` })) }] });
 }

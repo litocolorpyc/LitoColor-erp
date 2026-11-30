@@ -315,7 +315,7 @@ function renderConsumosSinCostear(candidatos){
   tbody.innerHTML = candidatos.map(c => `<tr>
     <td>${(c.registro.fecha||'').slice(0,10) || '—'}</td>
     <td>${c.registro.orden != null ? etiquetaOrden(c.registro.orden) + (c.registro.suborden ? '-' + c.registro.suborden : '') : '—'}</td>
-    <td>${c.registro.materiaPrima}</td>
+    <td>${c.nombre}</td>
     <td class="num">${fmtNum(c.cantidad,2)}</td>
     <td class="num">${fmtCOP(c.mat.costo_unitario)}</td>
     <td class="num">${fmtCOP(c.cantidad * c.mat.costo_unitario)}</td>

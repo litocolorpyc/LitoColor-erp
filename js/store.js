@@ -20,7 +20,7 @@ export function normProd(r){
     actividad: r.actividad, area: r.area, maquina: r.maquina, cantidad: r.cantidad, orden: r.orden,
     suborden: r.suborden, op: r.op,
     cliente: r.cliente, trabajo: r.trabajo, materiaPrima: r.materia_prima,
-    consumoMP: r.consumo_mp, comentario: r.comentario, tiempoHr: r.tiempo_hr,
+    consumoMP: r.consumo_mp, consumosExtra: r.consumos_adicionales, comentario: r.comentario, tiempoHr: r.tiempo_hr,
     valorActividad: r.valor_actividad, despachado: r.despachado, inventario: r.inventario,
     reproceso: r.reproceso, opp: r.opp,
     // true/null = el operario dio por terminado el proceso en esta sesión;

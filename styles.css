@@ -284,6 +284,9 @@ select, input, textarea{ font-family:inherit; font-size:13px; padding:7px 9px; b
 .pp-badge{ display:inline-block; font-size:.62em; font-weight:700; padding:3px 12px; border-radius:30px; }
 .pp-badge-curso{ background:var(--good); color:#fff; }
 .pp-badge-asig{ background:var(--brand-soft); color:var(--brand); }
+.pp-badge-cerrar{ background:#E69049; color:#fff; }
+.consumo-fila .rc-consumo-num, .consumo-fila .rc-consumo{ width:100%; }
+#tbl-op-log td{ vertical-align:top; }
 .pp-vacio{ padding:40px 10px; text-align:center; color:var(--ink-faint); font-size:clamp(18px,2.4vw,40px); }
 .pp-mas{ padding:10px 6px; color:var(--ink-soft); font-size:clamp(14px,1.6vw,26px); }
 .pp-barra{ display:flex; justify-content:space-between; align-items:center; margin-top:14px; }

@@ -1,6 +1,6 @@
 import { sb } from './supabase-client.js';
 import { DB } from './store.js';
-import { fmtNum, rangoFechas, toast, etiquetaOrden, imprimirInforme } from './helpers.js';
+import { fmtNum, rangoFechas, toast, etiquetaOrden, imprimirInforme, consumosDeRegistro } from './helpers.js';
 import { parseCantidadConsumo } from './registrar.js';
 import { inductoresDePieza, inductorDeArea, piezasDeOrden } from './inductores.js';
 
@@ -15,6 +15,7 @@ const enRango = (f, d, h) => !!f && f.slice(0,10) >= d && f.slice(0,10) <= h;
 const ordenesEnRango = (d, h) => DB.opp_ordenes.filter(o => enRango(o.fecha, d, h));
 const clienteDe = orden => (DB.opp_ordenes.find(o => o.orden === orden) || {}).cliente || '';
 const esLaminada = p => !!p.laminado || (Array.isArray(p.procesos_requeridos) && p.procesos_requeridos.includes('Plastificado'));
+const esTroquelada = p => !!p.troquelado || (Array.isArray(p.procesos_requeridos) && p.procesos_requeridos.includes('Troquelado'));
 const esArgollada = p => /argoll/i.test(p.otros_acabados || '') ||
   DB.produccion.some(r => r.orden === p.orden && (r.suborden === p.suborden || r.op === p.op) && /argoll/i.test(`${r.actividad || ''} ${r.subproceso || ''}`));
 // Áreas cuya producción se mide en pliegos; el resto, en unidades.
@@ -55,11 +56,13 @@ function repMaterial(d, h){
   const mat = $('iop-material').value;
   if(!mat) return { error: 'Elige el material o insumo' };
   const porOrden = new Map();
-  DB.produccion.filter(r => r.materiaPrima === mat && r.orden != null && enRango(r.fecha, d, h)).forEach(r => {
-    const n = parseFloat(parseCantidadConsumo(r.consumoMP));
-    const a = porOrden.get(r.orden) || { cant: 0, regs: 0 };
-    a.cant += isNaN(n) ? 0 : n; a.regs++;
-    porOrden.set(r.orden, a);
+  DB.produccion.filter(r => r.orden != null && enRango(r.fecha, d, h)).forEach(r => {
+    consumosDeRegistro(r).filter(c => c.materia === mat).forEach(c => {
+      const n = parseFloat(parseCantidadConsumo(c.consumo));
+      const a = porOrden.get(r.orden) || { cant: 0, regs: 0 };
+      a.cant += isNaN(n) ? 0 : n; a.regs++;
+      porOrden.set(r.orden, a);
+    });
   });
   let total = 0;
   const filas = Array.from(porOrden.entries()).sort((a,b) => b[1].cant - a[1].cant).map(([orden, a]) => {
@@ -77,7 +80,9 @@ function repPorProceso(d, h, filtro, titulo, area){
     DB.opp_piezas.filter(p => p.orden === o.orden && filtro(p)).sort((a,b) => a.suborden - b.suborden).forEach(p => {
       total += Number(p.cantidad) || 0;
       filas.push({ orden: etiquetaOrden(o.orden), cliente: o.cliente || '—', pieza: p.pieza || ('Pieza ' + p.suborden), op: p.op || '',
-        detalle: area === 'Plastificado' ? [p.laminado, p.laminado_lados ? p.laminado_lados + ' lado(s)' : ''].filter(Boolean).join(' · ') : (p.otros_acabados || ''),
+        detalle: area === 'Plastificado' ? [p.laminado, p.laminado_lados ? p.laminado_lados + ' lado(s)' : ''].filter(Boolean).join(' · ')
+          : area === 'Troquelado' ? [p.troquel_detalle, p.tamanos_programados ? fmtNum(p.tamanos_programados, 0) + ' tamaños programados' : ''].filter(Boolean).join(' · ')
+          : (p.otros_acabados || ''),
         cant: p.cantidad != null ? fmtNum(p.cantidad, 0) : '—', area });
     });
   });
@@ -171,6 +176,7 @@ function consultar(){
     ops: () => repListarOP(d, h), cliente: () => repPorCliente(d, h), material: () => repMaterial(d, h),
     laminadas: () => repPorProceso(d, h, esLaminada, 'Órdenes laminadas', 'Plastificado'),
     argolladas: () => repPorProceso(d, h, esArgollada, 'Órdenes argolladas', 'Terminado'),
+    troqueladas: () => repPorProceso(d, h, esTroquelada, 'Órdenes troqueladas', 'Troquelado'),
     piso: () => repParametrosPiso(d, h), inductores: () => repInductores(d, h)
   };
   const res = mapa[tipo]();

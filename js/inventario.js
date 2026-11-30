@@ -6,7 +6,7 @@
 // editando desde Maestros > "Materias primas" o "Materiales por área".
 import { sb } from './supabase-client.js';
 import { DB } from './store.js';
-import { fmtNum, fmtCOP, toast, fechaHoyLocal, wireTableScroll, imprimirInforme, exportarExcel, etiquetaOrden } from './helpers.js';
+import { fmtNum, fmtCOP, toast, fechaHoyLocal, wireTableScroll, imprimirInforme, exportarExcel, etiquetaOrden, consumosDeRegistro, costosAutoDeConsumo } from './helpers.js';
 import { mostrarDetalleOrden } from './ordenes.js';
 import { recostearConsumosDeMaterial } from './registrar.js';
 import { parseCantidadConsumo, listaAreasDisponibles, buscarMaterialPorNombre, resolverAlertasFaltanteMateriaPrima, faltanteVigente } from './registrar.js';
@@ -234,14 +234,12 @@ async function cargarEntradasInventario(){
 // nombre que no está en ningún maestro, nunca tocó el stock.
 function salidasDeInventario(){
   const salidas = [];
-  DB.produccion.forEach(r => {
-    if(!r.materiaPrima) return;
-    const cantidad = parseFloat(parseCantidadConsumo(r.consumoMP));
+  DB.produccion.forEach(r => consumosDeRegistro(r).forEach(consumo => {
+    const cantidad = parseFloat(parseCantidadConsumo(consumo.consumo));
     if(!cantidad || cantidad <= 0) return;
-    const encontrado = buscarMaterialPorNombre(r.area, r.materiaPrima);
+    const encontrado = buscarMaterialPorNombre(r.area, consumo.materia);
     if(!encontrado) return;
-    const valorTotal = DB.costos_movimientos
-      .filter(m => m.produccion_id === r.id && (m.comentario || '').startsWith('Consumo automático'))
+    const valorTotal = costosAutoDeConsumo(DB.costos_movimientos, r, consumo.materia)
       .reduce((s, m) => s + (m.valor || 0), 0);
     // "Directo" = el costo de este consumo queda ligado a la orden (sale
     // en "Materiales consumidos" del Detalle de la orden). Una materia
@@ -258,7 +256,7 @@ function salidasDeInventario(){
       valorTotal: valorTotal > 0 ? valorTotal : null,
       directo: !esIndirecto, orden: r.orden, trabajo: r.trabajo, area: r.area, actividad: r.actividad
     });
-  });
+  }));
   // Material extra consumido en un reproceso (Reprocesos > detalle >
   // "Agregar consumo", ver agregarConsumoReproceso en reprocesos.js): ese
   // consumo SÍ descuenta stock, pero antes no salía en el Kardex.

@@ -1,5 +1,5 @@
 import { DB } from './store.js';
-import { normNombreMaterial } from './helpers.js';
+import { normNombreMaterial, nombreEnComentarioConsumo } from './helpers.js';
 
 // Costo completo de un reproceso (pedido 23sep26): antes el informe solo
 // sumaba mano de obra (valor_actividad) + el "costo adicional" escrito a
@@ -31,8 +31,7 @@ export function movimientosPorProduccion(){
 // área) o materia prima (papel/cartón)? Mismo criterio de búsqueda que
 // buscarMaterialPorNombre en registrar.js: primero insumos del área, luego
 // materias primas, con respaldo normalizado (coma/punto decimal).
-function claseDelMaterialDelRegistro(r){
-  const nombre = r.materiaPrima;
+function claseDelMaterialDelRegistro(r, nombre){
   if(!nombre) return 'Materia prima';
   if(DB.insumos_area.some(m => m.area === r.area && m.nombre === nombre)) return 'Insumo';
   if(DB.materias_primas.some(m => m.nombre === nombre)) return 'Materia prima';
@@ -43,7 +42,7 @@ function claseDelMaterialDelRegistro(r){
 
 export function claseDeMovimiento(m, r){
   if(m.clase_reproceso) return m.clase_reproceso;
-  if((m.comentario||'').startsWith('Consumo automático')) return claseDelMaterialDelRegistro(r);
+  if((m.comentario||'').startsWith('Consumo automático')) return claseDelMaterialDelRegistro(r, nombreEnComentarioConsumo(m) || r.materiaPrima);
   return 'Otros';
 }
 

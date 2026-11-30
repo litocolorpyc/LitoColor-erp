@@ -3,7 +3,7 @@ import { DB, normProd, loadOpp } from './store.js';
 import { AREAS_COMERCIALES, areaPorDefecto } from './areas-comerciales.js';
 import { inductoresDePieza } from './inductores.js';
 import { planCompletarOrden, resumenPlan } from './completar-orden.js';
-import { toast, fmtNum, exportarExcel, fechaHoyLocal, wireTableScroll, agregarBotonExcelVentana, etiquetaOrden, parseOrden, esOrdenServicio, BASE_ORDEN_SERVICIO, requerimientosMaterialPieza, MARCA, MARCA_CSS, encabezadoMarca } from './helpers.js';
+import { toast, fmtNum, exportarExcel, fechaHoyLocal, wireTableScroll, agregarBotonExcelVentana, etiquetaOrden, parseOrden, esOrdenServicio, BASE_ORDEN_SERVICIO, requerimientosMaterialPieza, MARCA, MARCA_CSS, encabezadoMarca, consumosDeRegistro, textoConsumos, costosAutoDeConsumo } from './helpers.js';
 import { getCurrentUser, puedeEditarProduccion } from './auth.js';
 import { poblarDatalistProveedores } from './costos.js';
 import { movimientosPorProduccion, costosDeRegistro, sumarCostos } from './reproceso-costos.js';
@@ -818,14 +818,12 @@ function comprasDeOrden(orden, suborden){
 // comprasDeOrden arriba).
 function materialesConsumidosConCosto(recsPieza, orden, suborden){
   const porDetalle = new Map(); // "nombre — cantidad" -> costo acumulado
-  recsPieza.forEach(r => {
-    const detalle = [r.materiaPrima, r.consumoMP].filter(Boolean).join(' — ');
-    if(!detalle) return;
-    const costoReg = DB.costos_movimientos
-      .filter(m => m.produccion_id === r.id && (m.comentario || '').startsWith('Consumo automático'))
+  recsPieza.forEach(r => consumosDeRegistro(r).forEach(c => {
+    const detalle = [c.materia, c.consumo].filter(Boolean).join(' — ');
+    const costoReg = costosAutoDeConsumo(DB.costos_movimientos, r, c.materia)
       .reduce((s,m) => s + (m.valor || 0), 0);
     porDetalle.set(detalle, (porDetalle.get(detalle) || 0) + costoReg);
-  });
+  }));
   comprasDeOrden(orden, suborden).forEach(m => {
     const detalle = descripcionCompra(m) + ' — compra';
     porDetalle.set(detalle, (porDetalle.get(detalle) || 0) + (m.valor || 0));
@@ -1067,6 +1065,15 @@ export function piezasPendientesDeArea(area){
     const ra = rangos.has(a.o.orden + '-' + a.p.suborden) ? rangos.get(a.o.orden + '-' + a.p.suborden) : 999999;
     const rb = rangos.has(b.o.orden + '-' + b.p.suborden) ? rangos.get(b.o.orden + '-' + b.p.suborden) : 999999;
     return ra - rb || (a.o.prioridad ?? 999999) - (b.o.prioridad ?? 999999) || a.p.suborden - b.p.suborden;
+  });
+}
+
+// Piezas a las que les TOCA esta área según la secuencia de la orden: pasan
+// de un proceso al siguiente solo cuando el anterior está cerrado.
+export function piezasEnTurnoDeArea(area){
+  return piezasPendientesDeArea(area).filter(({ p }) => {
+    const hechas = areasCompletadasPorPieza(p);
+    return p.procesos_requeridos.find(a => !hechas.has(a)) === area;
   });
 }
 
@@ -1472,7 +1479,7 @@ function agruparPorAreaOperarioMaquinaPrint(recs){
 
 // A qué pieza pertenece un registro de producción — mismo criterio que se
 // usa para agrupar (r.op === p.op, o si no hay OP, por suborden).
-function piezaLabelDeRegistro(r, piezas){
+export function piezaLabelDeRegistro(r, piezas){
   const p = piezas.find(pz => pz.op && pz.op === r.op) || piezas.find(pz => pz.suborden === r.suborden);
   if(p) return `${p.suborden}. ${p.pieza || 'Pieza'}`;
   return r.suborden != null ? `Suborden ${r.suborden}` : '—';
@@ -1552,8 +1559,8 @@ function historialOrdenHTML(registros, piezas){
       <td>${r.maquina || 'Manual'}</td>
       <td class="num">${r.tiempoHr != null ? fmtNum(r.tiempoHr,2) : '—'}</td>
       <td class="num">${r.cantidad != null ? fmtNum(r.cantidad,0) : '—'}</td>
-      <td>${r.materiaPrima || '—'}</td>
-      <td>${r.consumoMP || '—'}</td>
+      <td>${consumosDeRegistro(r).map(c => `<div>${c.materia || '—'}</div>`).join('') || '—'}</td>
+      <td>${consumosDeRegistro(r).map(c => `<div>${c.consumo || '—'}</div>`).join('') || '—'}</td>
       <td>${estadoRegistroHTML(r)}</td>
       <td>${r.comentario || ''}</td>
       ${puedeAjustar ? `<td><button type="button" class="row-btn" data-ajustar="${r.id}">Ajustar</button></td>` : ''}
@@ -1754,7 +1761,7 @@ function historialOrdenPrintHTML(registros, piezas){
       <td>${r.subproceso || '—'}</td>
       <td>${r.actividad || '—'}</td>
       <td>${r.operario || '—'}</td>
-      <td>${r.materiaPrima || '—'}${r.consumoMP ? ' — ' + r.consumoMP : ''}</td>
+      <td>${textoConsumos(r, '<br>') || '—'}</td>
       <td>${estadoRegistroTexto(r)}</td>
       <td>${r.comentario || ''}</td>
     </tr>`).join('');
@@ -1786,7 +1793,7 @@ export function imprimirDetalleOrden(orden){
     // cortar la línea justo entre el ☐/✓ y el nombre del proceso, y quedan
     // en renglones (o páginas) distintos.
     const procesosTxt = requeridos.map(a => `<span style="white-space:nowrap">${completados.has(a) ? '✓' : '☐'} ${a}</span>`).join('&nbsp;&nbsp;&nbsp;') || 'sin procesos definidos';
-    const materiales = [...new Set(recsPieza.map(r => [r.materiaPrima, r.consumoMP].filter(Boolean).join(' — ')).filter(Boolean))];
+    const materiales = [...new Set(recsPieza.flatMap(r => consumosDeRegistro(r).map(x => [x.materia, x.consumo].filter(Boolean).join(' — '))))];
 
     const filasOM = agruparPorAreaOperarioMaquinaPrint(recsPieza);
 
@@ -2826,7 +2833,7 @@ export function fichaOrdenParaOperarioHTML(orden){
     const recsPieza = registros.filter(r => r.op === p.op || (r.suborden === p.suborden));
     const chips = chipsProcesosHTML(p);
 
-    const materiales = [...new Set(recsPieza.map(r => [r.materiaPrima, r.consumoMP].filter(Boolean).join(' — ')).filter(Boolean))];
+    const materiales = [...new Set(recsPieza.flatMap(r => consumosDeRegistro(r).map(x => [x.materia, x.consumo].filter(Boolean).join(' — '))))];
 
     const ficha = [
       filaFicha('OP', p.op),

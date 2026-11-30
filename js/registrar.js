@@ -2,7 +2,7 @@
 // así que cualquier corrección aquí aplica a las dos pantallas a la vez.
 import { sb } from './supabase-client.js';
 import { DB, normProd } from './store.js';
-import { toast, fmtNum, fechaHoyLocal, normNombreMaterial, etiquetaOrden, requerimientosMaterialPieza } from './helpers.js';
+import { toast, fmtNum, fechaHoyLocal, normNombreMaterial, etiquetaOrden, requerimientosMaterialPieza, consumosDeRegistro, costosAutoDeConsumo } from './helpers.js';
 import { getOrdenesSeleccionables, subprocesosDeArea, estadoOrden } from './ordenes.js';
 
 const timerIntervals = new Map();
@@ -258,14 +258,6 @@ function runningCardPendienteHTML(row){
 
 function runningCardHTML(row){
   if(!row.hora_ini) return runningCardPendienteHTML(row);
-  const otroSeleccionado = !!row.materia_prima && !DB.insumos_area.some(m => m.area === row.area && m.nombre === row.materia_prima);
-  const unidadActual = row.materia_prima ? unidadNumericaDelMaterial(row.area, row.materia_prima) : null;
-  // Todos los papeles/materias primas usados en CUALQUIER pieza de esta
-  // orden — no solo el de la pieza puntual de este registro — para que
-  // estén disponibles como insumo sin importar qué área se esté trabajando.
-  const materialesOrden = row.orden != null
-    ? [...new Set(DB.opp_piezas.filter(p => p.orden === row.orden).map(p => p.papel).filter(Boolean))]
-    : [];
   return `<div class="reg-running-card" data-id="${row.id}" data-area="${row.area || ''}">
     <div class="reg-running-row"><span>SubOrden</span><b>${row.orden ? etiquetaOrden(row.orden) : '—'}${row.op ? ' / ' + row.op : ''}</b></div>
     <div class="reg-running-row"><span>Actividad</span><b>${row.actividad || '—'}</b></div>
@@ -294,18 +286,8 @@ function runningCardHTML(row){
     <div class="form-row rc-motivo-pausa-wrap" style="display:none">
       <div class="field full"><label>Motivo de la pausa</label><select class="rc-motivo-pausa">${motivoPausaOptionsHTML()}</select></div>
     </div>
-    <div class="form-row">
-      <div class="field">
-        <label>Insumo consumido <span class="card-hint">(del área ${row.area || '—'})</span></label>
-        <select class="rc-materia-select">${materialSelectOptionsHTML(row.area, row.materia_prima, materialesOrden)}</select>
-        <input type="text" class="rc-materia-otro" placeholder="especifica el insumo" style="display:${otroSeleccionado?'block':'none'};margin-top:5px" value="${otroSeleccionado ? row.materia_prima : ''}">
-      </div>
-      <div class="field">
-        <label class="rc-consumo-label">Consumo${unidadActual ? ' (' + unidadActual + ')' : ''}</label>
-        <input type="number" class="rc-consumo-num" min="0" step="0.01" placeholder="cantidad" data-unidad="${unidadActual || ''}" value="${unidadActual ? parseCantidadConsumo(row.consumo_mp) : ''}" style="display:${unidadActual ? 'block' : 'none'}">
-        <input type="text" class="rc-consumo" placeholder="ej. 2 planchas, 150 g" value="${row.consumo_mp || ''}" style="display:${unidadActual ? 'none' : 'block'}">
-      </div>
-    </div>
+    <div class="reg-running-row"><span>Materiales consumidos</span><b class="card-hint">del área ${row.area || '—'}</b></div>
+    <div class="consumos-editor"></div>
     ${row.actividad === 'Remisión y Despacho' ? `<div class="form-row">
       <div class="field full"><label>Número de remisión <span class="card-hint">(al terminar esta actividad, la orden queda Cerrada)</span></label><input type="text" class="rc-numero-remision" placeholder="ej. REM-00123" value="${row.numero_remision || ''}"></div>
     </div>` : ''}
@@ -340,22 +322,123 @@ function wireReprocesoToggle(card){
   actualizar();
 }
 
-function wireMaterialSelect(card){
-  const sel = card.querySelector('.rc-materia-select');
-  const otro = card.querySelector('.rc-materia-otro');
-  const consumoNum = card.querySelector('.rc-consumo-num');
-  const consumoTxt = card.querySelector('.rc-consumo');
-  const consumoLabel = card.querySelector('.rc-consumo-label');
-  const area = card.dataset.area;
-  sel.addEventListener('change', () => {
-    otro.style.display = sel.value === '__otro__' ? 'block' : 'none';
-    if(sel.value === '__otro__') otro.focus();
-    const unidad = sel.value ? unidadNumericaDelMaterial(area, sel.value) : null;
-    consumoNum.dataset.unidad = unidad || '';
-    consumoNum.style.display = unidad ? 'block' : 'none';
-    consumoTxt.style.display = unidad ? 'none' : 'block';
-    if(consumoLabel) consumoLabel.textContent = 'Consumo' + (unidad ? ' (' + unidad + ')' : '');
+// Todos los papeles usados en CUALQUIER pieza de la orden, para que estén
+// disponibles como material sin importar qué área se esté trabajando.
+export function materialesDeOrden(orden){
+  return orden != null
+    ? [...new Set(DB.opp_piezas.filter(p => p.orden === orden).map(p => p.papel).filter(Boolean))]
+    : [];
+}
+
+// ---------- editor de materiales consumidos (varios por registro) ----------
+// Lo usan la tarjeta de la actividad en curso (Registrar / pantalla de
+// operario) y "Corregir registro". Siempre muestra al menos dos filas.
+const MINIMO_FILAS_CONSUMO = 2;
+
+export function montarEditorConsumos(cont, { area, materialesOrden, items = [] }){
+  cont.innerHTML = '<div class="consumos-filas"></div><button type="button" class="btn-secondary consumo-agregar" style="margin:0 0 12px">+ Agregar otro material</button>';
+  const filas = cont.querySelector('.consumos-filas');
+  const renumerar = () => Array.from(filas.children).forEach((fila, i) => {
+    fila.querySelector('.consumo-n').textContent = i + 1;
+    fila.querySelector('.consumo-quitar').style.display = i < MINIMO_FILAS_CONSUMO ? 'none' : '';
   });
+  const agregar = (item = {}) => {
+    const fila = document.createElement('div');
+    fila.className = 'form-row consumo-fila';
+    fila.innerHTML = `<div class="field">
+        <label>Materia prima / insumo <span class="consumo-n"></span></label>
+        <select class="rc-materia-select">${materialSelectOptionsHTML(area, item.materia, materialesOrden)}</select>
+        <input type="text" class="rc-materia-otro" placeholder="especifica el insumo" style="display:none;margin-top:5px">
+      </div>
+      <div class="field">
+        <label class="rc-consumo-label">Consumo</label>
+        <input type="number" class="rc-consumo-num" min="0" step="0.01" placeholder="cantidad">
+        <input type="text" class="rc-consumo" placeholder="ej. 2 planchas, 150 g">
+        <button type="button" class="row-btn row-btn-danger consumo-quitar" style="margin-top:5px;align-self:flex-start">Quitar</button>
+      </div>`;
+    const sel = fila.querySelector('.rc-materia-select');
+    const otro = fila.querySelector('.rc-materia-otro');
+    const num = fila.querySelector('.rc-consumo-num');
+    const txt = fila.querySelector('.rc-consumo');
+    const ajustar = nombre => {
+      const unidad = nombre && nombre !== '__otro__' ? unidadNumericaDelMaterial(area, nombre) : null;
+      num.dataset.unidad = unidad || '';
+      num.style.display = unidad ? 'block' : 'none';
+      txt.style.display = unidad ? 'none' : 'block';
+      fila.querySelector('.rc-consumo-label').textContent = 'Consumo' + (unidad ? ' (' + unidad + ')' : '');
+    };
+    if(sel.value === '__otro__'){ otro.style.display = 'block'; otro.value = item.materia || ''; }
+    ajustar(item.materia);
+    if(num.style.display === 'none') txt.value = item.consumo || '';
+    else num.value = parseCantidadConsumo(item.consumo);
+    sel.addEventListener('change', () => {
+      otro.style.display = sel.value === '__otro__' ? 'block' : 'none';
+      if(sel.value === '__otro__') otro.focus();
+      ajustar(sel.value);
+    });
+    fila.querySelector('.consumo-quitar').addEventListener('click', () => { fila.remove(); renumerar(); });
+    filas.appendChild(fila);
+    renumerar();
+  };
+  for(let i = 0; i < Math.max(MINIMO_FILAS_CONSUMO, items.length); i++) agregar(items[i]);
+  cont.querySelector('.consumo-agregar').addEventListener('click', () => agregar());
+}
+
+// Filas con algo escrito: { materia, consumo (texto que se guarda), cantidad (número que descuenta inventario, o null) }
+export function leerEditorConsumos(cont){
+  return Array.from(cont.querySelectorAll('.consumo-fila')).map(fila => {
+    const sel = fila.querySelector('.rc-materia-select').value;
+    const materia = sel === '__otro__' ? (fila.querySelector('.rc-materia-otro').value.trim() || null) : (sel || null);
+    const num = fila.querySelector('.rc-consumo-num');
+    const numerico = num.style.display !== 'none';
+    const consumo = numerico
+      ? (num.value ? num.value + (num.dataset.unidad ? ' ' + num.dataset.unidad : '') : null)
+      : (fila.querySelector('.rc-consumo').value.trim() || null);
+    const cantidad = numerico && parseFloat(num.value) > 0 ? parseFloat(num.value) : null;
+    return { materia, consumo, cantidad };
+  }).filter(c => c.materia || c.consumo);
+}
+
+export function errorEnConsumos(lista){
+  if(lista.length > 1 && lista.some(c => !c.materia)) return 'Hay un consumo sin material: elige a qué material corresponde';
+  const vistos = new Set();
+  for(const c of lista){
+    if(!c.materia) continue;
+    const clave = normNombreMaterial(c.materia);
+    if(vistos.has(clave)) return `"${c.materia}" está repetido: déjalo en una sola fila con la cantidad total`;
+    vistos.add(clave);
+  }
+  return null;
+}
+
+// Columnas de la base para guardar una lista de consumos.
+export function columnasDeConsumos(lista){
+  const [primero, ...resto] = lista;
+  return {
+    materia_prima: primero ? primero.materia : null,
+    consumo_mp: primero ? primero.consumo : null,
+    consumos_adicionales: resto.length ? resto.map(c => ({ materia_prima: c.materia, consumo_mp: c.consumo })) : null
+  };
+}
+
+// Descuenta inventario y carga el costo de cada consumo numérico. Devuelve los avisos.
+export async function aplicarConsumos(lista, { area, orden, suborden, fecha, produccionId }){
+  let avisos = '';
+  for(const c of lista){
+    if(!c.materia || !c.cantidad) continue;
+    const resultado = await descontarInventarioYCargarCosto({ nombre: c.materia, area, cantidad: c.cantidad, orden, suborden, fecha, produccionId });
+    avisos += avisoConsumoNoReflejado(resultado, c.materia);
+  }
+  return avisos;
+}
+
+// Devuelve al inventario todo lo que un registro había descontado y borra sus costos automáticos.
+export async function revertirConsumosDeRegistro(r){
+  for(const c of consumosDeRegistro(r)){
+    if(!c.materia || !unidadNumericaDelMaterial(r.area, c.materia)) continue;
+    const cantidad = parseFloat(parseCantidadConsumo(c.consumo));
+    if(cantidad > 0) await revertirConsumoDeRegistro(c.materia, r.area, cantidad, r.id);
+  }
 }
 
 function startCardTimer(id, fecha, horaIni){
@@ -415,7 +498,7 @@ async function refreshRunningSessions(){
     const card = cont.querySelector(`[data-id="${row.id}"]`);
     if(row.hora_ini){
       card.querySelector('.rc-finish').addEventListener('click', () => finishActivity(row.id, row.hora_ini, row.fecha));
-      wireMaterialSelect(card);
+      montarEditorConsumos(card.querySelector('.consumos-editor'), { area: row.area, materialesOrden: materialesDeOrden(row.orden), items: consumosDeRegistro(normProd(row)) });
       wirePausaToggle(card);
       wireReprocesoToggle(card);
       startCardTimer(row.id, row.fecha, row.hora_ini);
@@ -662,13 +745,13 @@ export function faltanteVigente(a){
       .filter(r => r.tabla === 'materias_primas' && normNombreMaterial(r.nombre) === nombreNorm)
       .reduce((t, r) => t + r.cantidad, 0), 0);
   const consumido = DB.produccion
-    .filter(r => r.orden === a.orden && r.materiaPrima)
-    .reduce((s, r) => {
-      const enc = buscarMaterialPorNombre(r.area, r.materiaPrima);
-      if(!enc || enc.tabla !== 'materias_primas' || enc.mat.codigo !== mat.codigo) return s;
-      const c = parseFloat(parseCantidadConsumo(r.consumoMP));
-      return s + (c > 0 ? c : 0);
-    }, 0);
+    .filter(r => r.orden === a.orden)
+    .reduce((s, r) => s + consumosDeRegistro(r).reduce((t, x) => {
+      const enc = buscarMaterialPorNombre(r.area, x.materia);
+      if(!enc || enc.tabla !== 'materias_primas' || enc.mat.codigo !== mat.codigo) return t;
+      const c = parseFloat(parseCantidadConsumo(x.consumo));
+      return t + (c > 0 ? c : 0);
+    }, 0), 0);
   // Si la orden ya no pide ese papel en sus piezas (se editó), no hay
   // contra qué comparar: se usa lo que había quedado guardado como faltante.
   const necesita = necesitaPiezas || (Number(a.cantidad_faltante) || 0);
@@ -844,26 +927,29 @@ export function avisoConsumoNoReflejado(resultado, nombre){
 // que revisar toda la producción cada vez. Sin filtro, revisa todo
 // DB.produccion — lo usa el botón manual "Buscar consumos sin costo".
 export function buscarConsumosSinCostear(filtroNombreMaterial){
-  // Solo cuenta como "ya costeado" el costo automático del consumo del
-  // registro — no el costo adicional de un reproceso ni los consumos/otros
-  // costos extra agregados desde Reprocesos, que también llevan
-  // produccion_id y antes hacían pasar el consumo propio por costeado.
-  const yaCosteados = new Set(DB.costos_movimientos
-    .filter(c => c.produccion_id != null && (c.comentario||'').startsWith('Consumo automático'))
-    .map(c => c.produccion_id));
-  const candidatos = DB.produccion.filter(r =>
-    r.materiaPrima && r.consumoMP && /^\s*[\d.,]/.test(r.consumoMP) && !yaCosteados.has(r.id)
-    && (!filtroNombreMaterial || r.materiaPrima === filtroNombreMaterial)
-  );
+  // Solo cuenta como "ya costeado" el costo automático de ese consumo — no
+  // el costo adicional de un reproceso ni los consumos extra agregados desde
+  // Reprocesos, que también llevan produccion_id.
+  const porRegistro = new Map();
+  DB.costos_movimientos.forEach(m => {
+    if(m.produccion_id == null) return;
+    if(!porRegistro.has(m.produccion_id)) porRegistro.set(m.produccion_id, []);
+    porRegistro.get(m.produccion_id).push(m);
+  });
 
   const paraCostear = [];
-  candidatos.forEach(r => {
-    const cantidad = parseFloat(parseCantidadConsumo(r.consumoMP));
-    if(!cantidad || cantidad <= 0) return;
-    const encontrado = buscarMaterialPorNombre(r.area, r.materiaPrima);
-    if(!encontrado || !encontrado.mat.costo_unitario) return; // sigue sin costo configurado — nada que hacer todavía
-    const esIndirecto = encontrado.tabla === 'insumos_area' && encontrado.mat.tipo_consumo === 'Indirecto';
-    paraCostear.push({ registro: r, mat: encontrado.mat, cantidad, esIndirecto });
+  DB.produccion.forEach(r => {
+    consumosDeRegistro(r).forEach(c => {
+      if(!c.materia || !c.consumo || !/^\s*[\d.,]/.test(c.consumo)) return;
+      if(filtroNombreMaterial && c.materia !== filtroNombreMaterial) return;
+      if(costosAutoDeConsumo(porRegistro.get(r.id) || [], r, c.materia).length) return;
+      const cantidad = parseFloat(parseCantidadConsumo(c.consumo));
+      if(!cantidad || cantidad <= 0) return;
+      const encontrado = buscarMaterialPorNombre(r.area, c.materia);
+      if(!encontrado || !encontrado.mat.costo_unitario) return; // sigue sin costo configurado — nada que hacer todavía
+      const esIndirecto = encontrado.tabla === 'insumos_area' && encontrado.mat.tipo_consumo === 'Indirecto';
+      paraCostear.push({ registro: r, nombre: c.materia, mat: encontrado.mat, cantidad, esIndirecto });
+    });
   });
   return paraCostear;
 }
@@ -877,12 +963,12 @@ export async function aplicarCosteoConsumosPendientes(paraCostear){
   const concepto = DB.costos_conceptos.find(c => c.nombre === 'Consumo de materia prima (automático)');
   if(!concepto) return { creados: 0, errores: paraCostear.length, sinConcepto: true };
   let creados = 0; const errores = [];
-  for(const { registro, mat, cantidad, esIndirecto } of paraCostear){
+  for(const { registro, nombre, mat, cantidad, esIndirecto } of paraCostear){
     try{
       const row = {
         concepto_id: concepto.id, tipo: 'Variable', fecha: registro.fecha,
         valor: cantidad * mat.costo_unitario, proveedor: null,
-        comentario: `Consumo automático (recalculado) — ${registro.materiaPrima} (${fmtNum(cantidad,2)})`,
+        comentario: `Consumo automático (recalculado) — ${nombre} (${fmtNum(cantidad,2)})`,
         orden: esIndirecto ? null : (registro.orden ?? null),
         suborden: esIndirecto ? null : (registro.suborden ?? null),
         produccion_id: registro.id
@@ -1004,6 +1090,10 @@ async function finishActivity(id, horaIni, fecha){
     return;
   }
 
+  const consumos = leerEditorConsumos(card.querySelector('.consumos-editor'));
+  const errorConsumos = errorEnConsumos(consumos);
+  if(errorConsumos){ toast(errorConsumos, 6000); return; }
+
   btn.disabled = true; btn.textContent = esPausa ? 'Pausando…' : 'Finalizando…';
   try{
     const now = new Date();
@@ -1011,15 +1101,6 @@ async function finishActivity(id, horaIni, fecha){
     const horaFin = now.toTimeString().slice(0,5);
     const hrs = Math.max(0, (now.getTime() - horaIniDate.getTime()) / 3600000);
     const rate = sessionRates.get(id) || 0;
-    const selMaterial = card.querySelector('.rc-materia-select').value;
-    const materiaPrima = selMaterial === '__otro__'
-      ? (card.querySelector('.rc-materia-otro').value.trim() || null)
-      : (selMaterial || null);
-    const consumoNum = card.querySelector('.rc-consumo-num');
-    const usaConsumoNumerico = consumoNum && consumoNum.style.display !== 'none';
-    const consumoMp = usaConsumoNumerico
-      ? (consumoNum.value ? consumoNum.value + (consumoNum.dataset.unidad ? ' ' + consumoNum.dataset.unidad : '') : null)
-      : (card.querySelector('.rc-consumo').value.trim() || null);
     const numeroRemision = esRemisionYDespacho ? (remisionInput.value.trim() || null) : null;
     const esReproceso = card.querySelector('.rc-reproceso').value === 'Si';
     const motivoReproceso = esReproceso ? (card.querySelector('.rc-motivo-reproceso').value || null) : null;
@@ -1028,8 +1109,7 @@ async function finishActivity(id, horaIni, fecha){
     const updates = {
       hora_fin: horaFin,
       cantidad: parseFloat(card.querySelector('.rc-cantidad').value || 0),
-      materia_prima: materiaPrima,
-      consumo_mp: consumoMp,
+      ...columnasDeConsumos(consumos),
       comentario: card.querySelector('.rc-comentario').value || null,
       reproceso: card.querySelector('.rc-reproceso').value,
       motivo_reproceso: motivoReproceso,
@@ -1061,17 +1141,9 @@ async function finishActivity(id, horaIni, fecha){
     const idx = DB.produccion.findIndex(r => r.id === id);
     if(idx >= 0) DB.produccion[idx] = normProd(data[0]);
 
-    let avisoConsumo = '';
-    if(usaConsumoNumerico && materiaPrima){
-      const cantidadConsumida = parseFloat(consumoNum.value);
-      if(cantidadConsumida > 0){
-        const resultado = await descontarInventarioYCargarCosto({
-          nombre: materiaPrima, area: card.dataset.area, cantidad: cantidadConsumida,
-          orden: data[0].orden, suborden: data[0].suborden, fecha: data[0].fecha, produccionId: data[0].id
-        });
-        avisoConsumo = avisoConsumoNoReflejado(resultado, materiaPrima);
-      }
-    }
+    const avisoConsumo = await aplicarConsumos(consumos, {
+      area: card.dataset.area, orden: data[0].orden, suborden: data[0].suborden, fecha: data[0].fecha, produccionId: data[0].id
+    });
 
     if(esReproceso){
       await actualizarCostoAdicionalReproceso({
