@@ -1,3 +1,4 @@
+import { sb } from './supabase-client.js';
 import { DB } from './store.js';
 import { fmtCOP, fmtNum, rangoFechas, toast, imprimirInforme, exportarExcel } from './helpers.js';
 
@@ -38,8 +39,32 @@ function documentosVenta(d, h, incluir){
   return filas.sort((a,b) => b.fecha.localeCompare(a.fecha));
 }
 
+const movimientosCosto = (d, h) => DB.costos_movimientos.filter(m => enRango(m.fecha, d, h));
+
+// Compras de material de inventario: no generan costo al comprarse (llega a la
+// orden al consumirlas), así que se leen de las líneas de cada compra.
+let comprasInventario = [];
+async function cargarComprasInventario(){
+  const { data: items, error } = await sb.from('recibos_caja_items')
+    .select('recibo_id,descripcion,cantidad,valor_neto_unitario,orden,concepto_id').eq('costo_en_consumo', true);
+  if(error){ console.error('No se pudieron leer las compras de inventario:', error); return; }
+  const ids = [...new Set((items || []).map(i => i.recibo_id))];
+  const recibos = new Map();
+  for(let i = 0; i < ids.length; i += 200){
+    const r = await sb.from('recibos_caja').select('id,numero_recibo,fecha,tercero,cargado_en').in('id', ids.slice(i, i + 200));
+    if(r.error){ console.error(r.error); return; }
+    r.data.forEach(x => recibos.set(x.id, x));
+  }
+  comprasInventario = (items || []).filter(i => recibos.has(i.recibo_id)).map(i => {
+    const r = recibos.get(i.recibo_id);
+    return { deInventario: true, fecha: r.fecha || r.cargado_en, proveedor: r.tercero, concepto_id: i.concepto_id, orden: i.orden,
+      comentario: [r.numero_recibo, i.descripcion].filter(Boolean).join(' — '), valor: (Number(i.cantidad) || 0) * (Number(i.valor_neto_unitario) || 0) };
+  });
+}
+
+// Los consumos de producción no son compras.
 function movimientosCompra(d, h){
-  return DB.costos_movimientos.filter(m => enRango(m.fecha, d, h));
+  return [...movimientosCosto(d, h).filter(m => m.produccion_id == null), ...comprasInventario.filter(m => enRango(m.fecha, d, h))];
 }
 
 function repFacturacion(d, h){
@@ -77,7 +102,7 @@ function repComprasProveedor(d, h){
   const lista = Array.from(mapa.values()).sort((a,b) => b.total - a.total);
   const gran = lista.reduce((s,x) => s + x.total, 0);
   const filas = lista.map(x => ({ ...x, pct: gran ? x.total / gran * 100 : 0 }));
-  return { titulo: 'Compras por proveedor', extra: `${lista.length} proveedor(es) · Total ${fmtCOP(gran)} (valor de costo registrado, sin IVA)`,
+  return { titulo: 'Compras por proveedor', extra: `${lista.length} proveedor(es) · Total ${fmtCOP(gran)} (valor sin IVA)`,
     columnas: [COL('proveedor','Proveedor'), COL('movs','Movimientos',1), COL('total','Total',1), COL('pct','% del total',1)],
     filas, formato: ['total'], pct: ['pct'] };
 }
@@ -85,7 +110,7 @@ function repComprasProveedor(d, h){
 function repComprasMateriaPrima(d, h){
   const filas = movimientosCompra(d, h)
     .map(m => ({ m, c: conceptoDe(m) }))
-    .filter(x => /materia prima|insumo/i.test(x.c.categoria || '') || /materia prima|insumo/i.test(x.c.nombre || ''))
+    .filter(x => x.m.deInventario || /materia prima|insumo/i.test(x.c.categoria || '') || /materia prima|insumo/i.test(x.c.nombre || ''))
     .sort((a,b) => String(b.m.fecha).localeCompare(String(a.m.fecha)))
     .map(({ m, c }) => ({ fecha: String(m.fecha).slice(0,10), concepto: c.nombre || '—', proveedor: m.proveedor || '—',
       orden: m.orden != null ? m.orden : '—', comentario: m.comentario || '', valor: Number(m.valor) || 0 }));
@@ -106,16 +131,17 @@ function pintarKPIs(d, h){
   const fact = documentosVenta(d, h, 'facturas').reduce((s,x) => s + x.bruto, 0);
   const rem = documentosVenta(d, h, 'remisiones').reduce((s,x) => s + x.total, 0);
   const comprasMP = repComprasMateriaPrima(d, h).filas.reduce((s,x) => s + x.valor, 0);
-  const costos = movimientosCompra(d, h).reduce((s,m) => s + (Number(m.valor) || 0), 0);
+  const costos = movimientosCosto(d, h).reduce((s,m) => s + (Number(m.valor) || 0), 0);
   $('adm-kpis').innerHTML = [
     ['Facturado (antes de IVA)', fmtCOP(fact), 'facturas de venta del rango'],
     ['Remisionado', fmtCOP(rem), 'remisiones del rango'],
-    ['Compras de materia prima e insumos', fmtCOP(comprasMP), 'costos registrados'],
+    ['Compras de materia prima e insumos', fmtCOP(comprasMP), 'compras del rango'],
     ['Total costos registrados', fmtCOP(costos), 'todos los conceptos']
   ].map(([l, v, s]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${s}</div></div>`).join('');
 }
 
-function consultar(){
+async function consultar(){
+  await cargarComprasInventario();
   const d = $('adm-desde').value, h = $('adm-hasta').value, tipo = $('adm-tipo').value;
   const hint = $('adm-hint');
   if(!d || !h){ hint.textContent = 'Elige Desde y Hasta'; return; }

@@ -795,7 +795,8 @@ function descripcionCompra(m){
 // Compras/costos ligados DIRECTO a una orden (o a una pieza puntual de
 // ella) desde "Registrar costo" (a mano o importando el PDF de Siigo) —
 // distintos de los "Consumo automático" que genera Registrar al finalizar
-// una actividad (esos ya se excluyen: no tienen produccion_id). Pedido
+// una actividad. Los materiales de inventario ya no generan este costo al
+// comprarse: llega a la orden al consumirlos (ver recibos.js) (esos ya se excluyen: no tienen produccion_id). Pedido
 // explícito 14ago26: si una compra se asocia a una orden es porque ese
 // material completo va para ella, aunque nadie lo haya "consumido" todavía
 // desde Registrar.

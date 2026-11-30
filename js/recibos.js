@@ -474,6 +474,12 @@ function normalizarNombreMaterial(s){
 function buscarMaterialParaLinea(descripcion){
   if(!descripcion) return null;
   const texto = normalizarNombreMaterial(descripcion);
+  // "PLANCHAS OP 6018-1", "PLANCHA - OP 6020", "PLANCHA 5990": son las planchas
+  // CTP del inventario. Otras ("PLANCHA HORNEO"…) se eligen a mano.
+  if(/^planchas?(\s*-)?\s*(op(?![a-z])|\d|$)/.test(texto)){
+    const plancha = DB.insumos_area.find(m => m.activo !== false && normalizarNombreMaterial(m.nombre) === 'plancha ctp');
+    if(plancha) return { tabla:'insumos_area', key: String(plancha.id) };
+  }
   const mpExacta = DB.materias_primas.find(m => normalizarNombreMaterial(m.nombre) === texto);
   if(mpExacta) return { tabla:'materias_primas', key: mpExacta.codigo };
   const insExactos = DB.insumos_area.filter(m => normalizarNombreMaterial(m.nombre) === texto);
@@ -494,6 +500,19 @@ function buscarMaterialParaLinea(descripcion){
   }
   return null;
 }
+
+// Un material de inventario que se consume con cantidad numérica lleva su
+// costo a la orden cuando se consume: la compra solo lo entra a bodega. Lo que
+// no pasa por bodega (servicios, terceros) se carga desde la compra.
+function seCuentaAlConsumir(it){
+  if(!it.material_tabla || !it.material_key || !(it.cantidad > 0) || !(it.valor_neto_unitario > 0)) return false;
+  if(it.material_tabla === 'materias_primas') return DB.materias_primas.some(m => m.codigo === it.material_key);
+  const insumo = DB.insumos_area.find(m => String(m.id) === it.material_key);
+  return !!insumo && !!insumo.unidad && insumo.activo !== false;
+}
+// Las compras guardadas antes de este cambio se siguen editando como estaban.
+let edicionConReglaAnterior = false;
+const reglaAnterior = () => reciboEditandoId != null && edicionConReglaAnterior;
 
 // Cuántas palabras comparte la descripción de la factura con el nombre de
 // un material — no decide nada solo, solo ordena la lista para que, cuando
@@ -652,10 +671,12 @@ function actualizarResumen(){
   const conOrden = itemsActuales.filter(it => it.orden).length;
   const conConcepto = itemsActuales.filter(it => it.concepto_id).length;
   const conMaterial = itemsActuales.filter(it => it.material_tabla && it.material_key).length;
+  const alConsumir = reglaAnterior() ? 0 : itemsActuales.filter(seCuentaAlConsumir).length;
   hint.innerHTML = `Total de líneas (Vr. Total factura, con IVA/Retención): ${fmtCOP(totalItems)} · Total neto (lo que cuenta como costo/inventario): ${fmtCOP(totalNeto)}`
     + (conOrden ? ` · ${conOrden}/${itemsActuales.length} línea(s) con orden asociada` : '')
     + ` · ${conConcepto}/${itemsActuales.length} línea(s) con concepto de costo (solo esas cuentan en Costos)`
-    + ` · ${conMaterial}/${itemsActuales.length} línea(s) van a actualizar inventario`;
+    + ` · ${conMaterial}/${itemsActuales.length} línea(s) van a actualizar inventario`
+    + (alConsumir ? ` · <b>${alConsumir} de material de inventario: su costo llega a la orden cuando se consume</b>, no desde esta compra` : '');
 }
 
 // ---------- flujo principal ----------
@@ -800,6 +821,7 @@ async function editarRecibo(reciboId){
     if(miSeq !== editarReciboSeq) return;
 
     reciboEditandoId = reciboId;
+    edicionConReglaAnterior = (items||[]).every(it => it.costo_en_consumo == null);
     document.getElementById('recibo-file').value = '';
     document.getElementById('recibo-numero').value = recibo.numero_recibo || '';
     document.getElementById('recibo-fecha').value = recibo.fecha || '';
@@ -970,6 +992,7 @@ async function guardarRecibo(){
   const user = getCurrentUser();
 
   const esEdicion = reciboEditandoId != null;
+  const sinCambioDeRegla = reglaAnterior();
   btn.disabled = true; btn.textContent = 'Guardando…';
   try{
     const camposRecibo = {
@@ -1010,7 +1033,8 @@ async function guardarRecibo(){
       valor_neto_unitario: it.valor_neto_unitario || null,
       material_tabla: it.material_tabla || null, material_key: it.material_key || null,
       orden: it.orden || null, suborden: it.suborden || null, observacion: it.observacion || null,
-      concepto_id: it.concepto_id || null, tipo_costo: it.tipo_costo || null
+      concepto_id: it.concepto_id || null, tipo_costo: it.tipo_costo || null,
+      costo_en_consumo: sinCambioDeRegla ? null : seCuentaAlConsumir(it)
     }));
     const { error: errItems } = await sb.from('recibos_caja_items').insert(payloadItems);
     if(errItems) throw errItems;
@@ -1066,7 +1090,8 @@ async function guardarRecibo(){
     // Esto es lo que faltaba antes: sin esto, el documento quedaba guardado
     // pero no contaba como costo real en ningún reporte. Cada línea con un
     // Concepto asignado se convierte en un movimiento de costo de verdad.
-    const conCosto = itemsActuales.filter(it => it.concepto_id);
+    const alConsumir = sinCambioDeRegla ? [] : itemsActuales.filter(seCuentaAlConsumir);
+    const conCosto = itemsActuales.filter(it => it.concepto_id && !alConsumir.includes(it));
     let movimientosCreados = 0;
     if(conCosto.length){
       const payloadCostos = conCosto.map(it => ({
@@ -1097,10 +1122,11 @@ async function guardarRecibo(){
       }
     }
 
-    const sinConcepto = itemsActuales.length - conCosto.length;
+    const sinConcepto = itemsActuales.filter(it => !it.concepto_id && !alConsumir.includes(it)).length;
     toast('Documento ' + (numero || reciboId) + (esEdicion ? ' actualizado con ' : ' guardado con ') + payloadItems.length + ' línea(s)'
       + (movimientosCreados ? ` · ${movimientosCreados} línea(s) ya cuentan como costo real` : '')
       + (sinConcepto ? ` · ${sinConcepto} sin concepto, no se contaron en Costos` : '')
+      + (alConsumir.length ? ` · ${alConsumir.length} de inventario: el costo se carga al consumirlas` : '')
       + (materialesActualizados ? ` · ${materialesActualizados} material(es) de inventario actualizados (stock + costo neto)` : '')
       + (materialesFallidos.length ? ` · ⚠️ no se pudo actualizar: ${materialesFallidos.join(', ')}` : ''),
       materialesFallidos.length ? 7000 : undefined);
