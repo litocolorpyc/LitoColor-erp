@@ -441,6 +441,27 @@ export async function revertirConsumosDeRegistro(r){
   }
 }
 
+// Lo contrario de revertirConsumosDeRegistro: vuelve a descontar del inventario
+// lo que un registro había consumido (se usa al restaurar una orden eliminada;
+// sus costos automáticos ya vuelven con la restauración, por eso no se tocan).
+export async function reaplicarConsumosDeRegistro(r){
+  let fallidos = 0;
+  for(const c of consumosDeRegistro(r)){
+    if(!c.materia || !unidadNumericaDelMaterial(r.area, c.materia)) continue;
+    const cantidad = parseFloat(parseCantidadConsumo(c.consumo));
+    if(!(cantidad > 0)) continue;
+    const encontrado = buscarMaterialPorNombre(r.area, c.materia);
+    if(!encontrado){ fallidos++; continue; }
+    try{
+      await moverStockMaterial(encontrado.tabla, encontrado.mat[encontrado.key], -cantidad);
+    }catch(err){
+      console.error('No se pudo volver a descontar el consumo:', err);
+      fallidos++;
+    }
+  }
+  return fallidos;
+}
+
 function startCardTimer(id, fecha, horaIni){
   const horaIniDate = new Date(fecha + 'T' + horaIni);
   const tick = () => {

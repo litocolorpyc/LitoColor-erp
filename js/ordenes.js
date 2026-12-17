@@ -836,6 +836,7 @@ function materialesConsumidosConCosto(recsPieza, orden, suborden){
 
 // ---------- render: tablas y tableros ----------
 export function renderOppRecent(){
+  if(!eliminadasCargadas && puedeVerEliminadas()){ eliminadasCargadas = true; cargarOrdenesEliminadas(); }
   renderOppLista(DB.opp_ordenes.slice(0, 20));
   renderPrioridadOrdenes();
   renderPrioridadArea();
@@ -877,6 +878,79 @@ function renderOppLista(rows){
   document.querySelectorAll('#tbl-opp-recent [data-cancel]').forEach(b => b.addEventListener('click', () => cancelarOrden(parseInt(b.dataset.cancel,10))));
   document.querySelectorAll('#tbl-opp-recent [data-renum]').forEach(b => b.addEventListener('click', () => cambiarNumeroOrden(parseInt(b.dataset.renum,10))));
   document.querySelectorAll('#tbl-opp-recent [data-eliminar]').forEach(b => b.addEventListener('click', () => eliminarOrden(parseInt(b.dataset.eliminar,10))));
+}
+
+// ---------- Órdenes eliminadas: consultar el respaldo y restaurar ----------
+const puedeVerEliminadas = () => ['admin', 'gerente', 'jefe_produccion'].includes(getCurrentUser()?.rol);
+let eliminadasCargadas = false;
+
+async function cargarOrdenesEliminadas(){
+  const card = document.getElementById('opp-eliminadas-card');
+  if(!card || !puedeVerEliminadas()) return;
+  card.style.display = '';
+  const tbody = document.querySelector('#tbl-opp-eliminadas tbody');
+  tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--ink-faint)">Cargando…</td></tr>';
+  const { data, error } = await sb.from('ordenes_eliminadas').select('*').order('id', { ascending: false }).limit(200);
+  if(error){ console.error(error); tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--bad)">No se pudo cargar: ' + error.message + '</td></tr>'; return; }
+  const n = a => Array.isArray(a) ? a.length : 0;
+  const fecha = f => f ? new Date(f).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const puedeRestaurar = puedeCambiarNumero();
+  const lista = data || [];
+  const info = document.getElementById('opp-eliminadas-info');
+  if(info) info.textContent = lista.length ? `${lista.length} respaldo(s)` : '';
+  tbody.innerHTML = lista.map(b => {
+    const d = b.datos || {};
+    const o = d.orden || {};
+    const partes = [`${n(d.piezas)} pieza(s)`];
+    if(n(d.produccion)) partes.push(`${n(d.produccion)} registro(s) de producción`);
+    if(n(d.costos_movimientos)) partes.push(`${n(d.costos_movimientos)} costo(s)`);
+    if(n(d.pedidos)) partes.push(`${n(d.pedidos)} pedido(s)`);
+    const estado = b.restaurado_en
+      ? `<span class="tipo-trabajo-chip">Restaurada ${fecha(b.restaurado_en)}</span>`
+      : '<span class="tipo-trabajo-chip">Eliminada</span>';
+    const accion = !b.restaurado_en && puedeRestaurar && o.orden != null
+      ? `<button type="button" class="row-btn" data-restaurar="${b.id}">Restaurar</button>` : '';
+    return `<tr>
+      <td>${etiquetaOrden(b.orden)}</td><td>${o.cliente || '—'}</td><td>${o.producto || '—'}</td>
+      <td>${partes.join(', ')}</td><td>${fecha(b.eliminado_en)}</td><td>${b.usuario || '—'}</td>
+      <td>${estado}</td><td><div class="row-actions">${accion}</div></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--ink-faint)">No hay órdenes eliminadas</td></tr>';
+  tbody.querySelectorAll('[data-restaurar]').forEach(btn => btn.addEventListener('click', () => {
+    restaurarOrden(lista.find(x => String(x.id) === btn.dataset.restaurar));
+  }));
+}
+
+// Devuelve una orden eliminada con todo lo que tenía (restaurar_orden) y vuelve
+// a descontar del inventario los materiales que ella había consumido.
+async function restaurarOrden(b){
+  if(!b || !puedeCambiarNumero()) return;
+  const d = b.datos || {};
+  const o = d.orden || {};
+  const lbl = etiquetaOrden(b.orden);
+  if(DB.opp_ordenes.some(x => x.orden === b.orden)){
+    alert(`Ya existe una orden con el número ${lbl}. Para restaurar esta, primero elimina la otra o cámbiale el número.`);
+    return;
+  }
+  const registros = Array.isArray(d.produccion) ? d.produccion : [];
+  if(!confirm(`¿Restaurar la orden ${lbl} (${o.cliente || 'sin cliente'} — ${o.producto || 'sin producto'})?\n\nVuelve con sus piezas, presupuesto, tiempos y costos tal como estaban al eliminarla` +
+    (registros.length ? `, y se vuelve a descontar del inventario el material que había consumido` : '') + '.')) return;
+
+  const { error } = await sb.rpc('restaurar_orden', { p_id: b.id });
+  if(error){ console.error(error); alert('No se pudo restaurar:\n\n' + error.message); return; }
+
+  let aviso = '';
+  try{
+    const { reaplicarConsumosDeRegistro } = await import('./registrar.js');
+    let fallidos = 0;
+    for(const r of registros) fallidos += await reaplicarConsumosDeRegistro(r);
+    if(fallidos) aviso = `\n\nATENCIÓN: ${fallidos} consumo(s) de material no se pudieron volver a descontar del inventario. Revisa Inventario y corrige con "Ajustar" si hace falta.`;
+  }catch(err){
+    console.error('No se pudo volver a descontar el material:', err);
+    aviso = '\n\nATENCIÓN: no se pudo volver a descontar del inventario el material consumido. Revisa Inventario y corrige con "Ajustar" si hace falta.';
+  }
+  alert(`La orden ${lbl} fue restaurada.${aviso}\n\nLa página se va a recargar para mostrar los datos actualizados.`);
+  location.reload();
 }
 
 // Borra una orden EN SU TOTALIDAD (piezas, presupuesto, tiempos, costos,
@@ -2742,6 +2816,7 @@ export function initOppForm(onChange){
     console.warn('[ordenes.js] No se encontró el botón "Importar desde Excel" — revisa que index.html esté actualizado.');
   }
   on('opp-buscar', 'input', filtrarOrdenes);
+  on('opp-eliminadas-refrescar', 'click', cargarOrdenesEliminadas);
   on('opp-detalle-cerrar', 'click', () => {
     document.getElementById('opp-detalle-card').style.display = 'none';
   });
