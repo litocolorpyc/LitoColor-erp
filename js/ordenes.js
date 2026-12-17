@@ -879,19 +879,42 @@ function renderOppLista(rows){
   document.querySelectorAll('#tbl-opp-recent [data-eliminar]').forEach(b => b.addEventListener('click', () => eliminarOrden(parseInt(b.dataset.eliminar,10))));
 }
 
-// Borra una orden montada por error y libera su número. La base de datos solo
-// lo permite si no tiene tiempos, costos ni documentos (eliminar_orden).
+// Borra una orden EN SU TOTALIDAD (piezas, presupuesto, tiempos, costos,
+// pedidos, reprocesos…) y libera su número para crear otra desde ceros
+// (eliminar_orden, que deja antes una copia de respaldo). Los materiales que
+// la orden había consumido se devuelven al inventario.
 async function eliminarOrden(orden){
   const lbl = etiquetaOrden(orden);
   const o = DB.opp_ordenes.find(x => x.orden === orden);
   if(!o || !puedeCambiarNumero()) return;
-  const resp = prompt(`ELIMINAR la orden ${lbl} (${o.cliente || 'sin cliente'} — ${o.producto || 'sin producto'}).\n\nSe borra con sus piezas y presupuesto, y el número queda libre. Para solo anularla usa "Cancelar".\n\nPara confirmar, escribe el número de la orden:`);
+  const registros = DB.produccion.filter(r => r.orden === orden);
+  const costos = DB.costos_movimientos.filter(m => m.orden === orden);
+  const piezas = DB.opp_piezas.filter(p => p.orden === orden).length;
+  const conActividad = registros.length || costos.length;
+  const detalle = `Se va a borrar: ${piezas} pieza(s)` +
+    (registros.length ? `, ${registros.length} registro(s) de producción (tiempos)` : '') +
+    (costos.length ? `, ${costos.length} movimiento(s) de costo` : '') +
+    ', el presupuesto, pedidos, inventario de producto y reprocesos de esta orden.';
+  const resp = prompt(`ELIMINAR por completo la orden ${lbl} (${o.cliente || 'sin cliente'} — ${o.producto || 'sin producto'}).\n\n${detalle}\n\n` +
+    `Los materiales consumidos vuelven al inventario. Las compras y las remisiones/facturas que la mencionan NO se borran: solo quedan sin esta orden. ` +
+    `El número ${lbl} queda libre para crear otra orden desde cero.${conActividad ? '\n\n¡OJO! Esta orden YA TIENE actividad registrada.' : ''}\n\n` +
+    `Para solo anularla usa "Cancelar". Para confirmar el borrado, escribe el número de la orden:`);
   if(resp == null) return;
   if(parseOrden(resp) !== orden){ alert('El número no coincide. No se eliminó nada.'); return; }
 
   const { error } = await sb.rpc('eliminar_orden', { p_orden: orden });
   if(error){ console.error(error); alert('No se pudo eliminar:\n\n' + error.message); return; }
-  alert(`La orden ${lbl} fue eliminada.\n\nLa página se va a recargar para mostrar los datos actualizados.`);
+
+  // La orden ya se borró: ahora se devuelve al inventario lo que consumió.
+  let avisoStock = '';
+  try{
+    const { revertirConsumosDeRegistro } = await import('./registrar.js');
+    for(const r of registros) await revertirConsumosDeRegistro(r);
+  }catch(err){
+    console.error('No se pudo devolver el material al inventario:', err);
+    avisoStock = '\n\nATENCIÓN: no se pudo devolver al inventario todo el material consumido. Revisa Inventario y corrige con "Ajustar" si hace falta.';
+  }
+  alert(`La orden ${lbl} fue eliminada y su número quedó libre.${avisoStock}\n\nLa página se va a recargar para mostrar los datos actualizados.`);
   location.reload();
 }
 
